@@ -9,8 +9,7 @@ import {
   isSuperAdmin,
 } from '../services/auth'
 
-// allowedRole: 'staf' (/admin/*) | 'super_admin' (/super-admin/*) | role tunggal lainnya
-// Backend tetap menjadi penjaga utama; ini memastikan tiap role hanya melihat areanya.
+// allowedRole: 'staf' | 'staf_akademik' | 'super_admin' | 'mahasiswa' | 'kaprodi' | 'kadep' | 'manit' | 'approver'
 function ProtectedRoute({ allowedRole }) {
   const user = getUser()
 
@@ -25,11 +24,7 @@ function ProtectedRoute({ allowedRole }) {
     return <Outlet />
   }
 
-  // Area mahasiswa & approver (tidak mendukung multi-role)
-  if (['mahasiswa', 'kaprodi', 'manit', 'kadep'].includes(allowedRole)) {
-    if (!hasRole(user, allowedRole)) {
-      return <Navigate to={homePathFor(user)} replace />
-    }
+  if (!allowedRole) {
     return <Outlet />
   }
 
@@ -37,14 +32,28 @@ function ProtectedRoute({ allowedRole }) {
     return <Navigate to={homePathFor(user)} replace />
   }
 
-  if (allowedRole === 'staf') {
-    // Boleh diakses jika memiliki role staf_akademik (termasuk super_admin yang merangkap staf_akademik)
-    const canAccessStafArea =
-      hasRole(user, 'staf_akademik') || isSuperAdmin(user)
-
+  if (allowedRole === 'staf' || allowedRole === 'staf_akademik') {
+    const canAccessStafArea = hasRole(user, 'staf_akademik') || isSuperAdmin(user)
     if (!canAccessStafArea) {
       return <Navigate to={homePathFor(user)} replace />
     }
+    return <Outlet />
+  }
+
+  if (allowedRole === 'approver') {
+    const canAccessApprover =
+      hasRole(user, 'kaprodi') || hasRole(user, 'kadep') || hasRole(user, 'manit')
+    if (!canAccessApprover) {
+      return <Navigate to={homePathFor(user)} replace />
+    }
+    return <Outlet />
+  }
+
+  if (['mahasiswa', 'kaprodi', 'manit', 'kadep'].includes(allowedRole)) {
+    if (!hasRole(user, allowedRole)) {
+      return <Navigate to={homePathFor(user)} replace />
+    }
+    return <Outlet />
   }
 
   return <Outlet />

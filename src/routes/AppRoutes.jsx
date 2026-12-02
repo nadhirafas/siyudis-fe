@@ -28,6 +28,10 @@ import ApproverDashboardPage from '../pages/approver/ApproverDashboardPage'
 import ApproverPanduanPage from '../pages/approver/ApproverPanduanPage'
 import ApproverProfilePage from '../pages/approver/ApproverProfilePage'
 
+import KaprodiBeritaAcaraPage from '../pages/kaprodi/KaprodiBeritaAcaraPage'
+import KadepBeritaAcaraPage from '../pages/kadep/KadepBeritaAcaraPage'
+import ManitBeritaAcaraPage from '../pages/manit/ManitBeritaAcaraPage'
+
 const BYPASS_AUTH_FOR_PREVIEW = false
 
 function AppRoutes() {
@@ -40,8 +44,6 @@ function AppRoutes() {
       {/* Shared Authenticated Route (bisa diakses semua role yang sudah login) */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute />}>
         <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/approver/panduan" element={<ApproverPanduanPage />} />
-        <Route path="/approver/profile" element={<ApproverProfilePage />} />
       </Route>
 
       {/* Mahasiswa Routes */}
@@ -59,7 +61,7 @@ function AppRoutes() {
       {/* Kaprodi Routes */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="kaprodi" />}>
         <Route path="/kaprodi/dashboard" element={<ApproverDashboardPage />} />
-        <Route path="/kaprodi/berita-acara" element={<ApproverDashboardPage />} />
+        <Route path="/kaprodi/berita-acara" element={<KaprodiBeritaAcaraPage />} />
         <Route path="/kaprodi/panduan" element={<ApproverPanduanPage />} />
         <Route path="/kaprodi/profile" element={<ApproverProfilePage />} />
       </Route>
@@ -67,7 +69,7 @@ function AppRoutes() {
       {/* Manit Routes */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="manit" />}>
         <Route path="/manit/dashboard" element={<ApproverDashboardPage />} />
-        <Route path="/manit/berita-acara" element={<ApproverDashboardPage />} />
+        <Route path="/manit/berita-acara" element={<ManitBeritaAcaraPage />} />
         <Route path="/manit/panduan" element={<ApproverPanduanPage />} />
         <Route path="/manit/profile" element={<ApproverProfilePage />} />
       </Route>
@@ -75,9 +77,15 @@ function AppRoutes() {
       {/* Kadep Routes */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="kadep" />}>
         <Route path="/kadep/dashboard" element={<ApproverDashboardPage />} />
-        <Route path="/kadep/berita-acara" element={<ApproverDashboardPage />} />
+        <Route path="/kadep/berita-acara" element={<KadepBeritaAcaraPage />} />
         <Route path="/kadep/panduan" element={<ApproverPanduanPage />} />
         <Route path="/kadep/profile" element={<ApproverProfilePage />} />
+      </Route>
+
+      {/* Shared Approver Generic Routes */}
+      <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="approver" />}>
+        <Route path="/approver/panduan" element={<ApproverPanduanPage />} />
+        <Route path="/approver/profile" element={<ApproverProfilePage />} />
       </Route>
 
       {/* Staf Admin Routes */}

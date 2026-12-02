@@ -35,7 +35,7 @@ export async function loginWithGoogle() {
 }
 
 // =========================================================
-// USER & TOKEN SESSION
+// USER & TOKEN (sessionStorage)
 // =========================================================
 export function saveUser(user) {
   sessionStorage.setItem('siyudis_user', JSON.stringify(user))
@@ -148,6 +148,10 @@ export function getRoleName(user) {
   return r?.name || r?.nama || r?.nama_role || user.role_name || ''
 }
 
+export function getUserCategory(user) {
+  return roleCategory(getRoleName(user))
+}
+
 export function hasRole(user, targetCategory) {
   return getUserRoles(user).includes(targetCategory)
 }
@@ -158,6 +162,18 @@ export function isSuperAdmin(user) {
 
 export function isStafAkademik(user) {
   return hasRole(user, 'staf_akademik') || hasRole(user, 'super_admin')
+}
+
+export function isKaprodi(user) {
+  return hasRole(user, 'kaprodi')
+}
+
+export function isKadep(user) {
+  return hasRole(user, 'kadep')
+}
+
+export function isManit(user) {
+  return hasRole(user, 'manit')
 }
 
 // Halaman awal setelah login, sesuai area kerja role
