@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   MessageSquareWarning,
   Undo2,
@@ -12,10 +13,14 @@ import {
   ChevronDown,
   Loader2,
   AlertCircle,
+  Ban,
+  Calendar,
+  UserRound,
+  LogOut,
 } from 'lucide-react'
 
 import Sidebar from '../../components/Sidebar'
-import ProfileMenu from '../../components/ProfileMenu'
+import { getUser, clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { listPengajuanStaf } from '../../services/adminApi'
 import {
@@ -28,6 +33,86 @@ import {
 } from '../../services/riwayat'
 
 const PAGE_SIZE = 10
+
+// ==========================================
+// PROFILE AVATAR & DROPDOWN
+// ==========================================
+function ProfileAvatar({ photo, name = '', size = 'normal' }) {
+  const [imgError, setImgError] = useState(false)
+  const large = size === 'large'
+  const initial = (name || 'S').trim().charAt(0).toUpperCase()
+
+  if (photo && !imgError) {
+    return (
+      <img
+        src={photo}
+        alt="Foto profil"
+        onError={() => setImgError(true)}
+        className={`rounded-full border-4 border-[#EEF2F6] object-cover ${
+          large ? 'h-20 w-20' : 'h-9 w-9 sm:h-10 sm:w-10'
+        }`}
+      />
+    )
+  }
+
+  return (
+    <div
+      className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+      }`}
+    >
+      {initial}
+    </div>
+  )
+}
+
+function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
+  return (
+    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
+      <div className="flex flex-col items-center px-5 pt-6 pb-5">
+        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+          {displayName}
+        </p>
+      </div>
+
+      <div className="h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileOpen(false)
+          navigate('/profile', { state: { fromSuperAdmin: true } })
+        }}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF5FF]">
+          <UserRound size={20} strokeWidth={1.8} className="text-[#06447B]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-[#172033]">Profil Saya</p>
+          <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
+        </div>
+      </button>
+
+      <div className="mx-5 h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-red-50"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFE5E5]">
+          <LogOut size={20} strokeWidth={2} className="text-[#EF4444]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-red-500">Keluar / Logout</p>
+          <p className="mt-0.5 text-[11px] text-red-400">Akhiri sesi akun di perangkat ini</p>
+        </div>
+      </button>
+    </div>
+  )
+}
 
 // ==========================================
 // STYLE BADGE
@@ -94,6 +179,38 @@ function formatWaktu(value, withWib = false) {
   const date = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
   const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   return `${date}, ${time}${withWib ? ' WIB' : ''}`
+}
+
+function toInputDate(dateObj) {
+  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return ''
+  const y = dateObj.getFullYear()
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function computeEndDate(startDateStr, durationVal, unit) {
+  const base = startDateStr ? new Date(`${startDateStr}T00:00:00`) : new Date()
+  if (Number.isNaN(base.getTime())) return ''
+  const num = Math.max(1, Number(durationVal) || 1)
+  const next = new Date(base.getTime())
+  if (unit === 'Hari') {
+    next.setDate(next.getDate() + num)
+  } else if (unit === 'Minggu') {
+    next.setDate(next.getDate() + num * 7)
+  } else if (unit === 'Tahun') {
+    next.setFullYear(next.getFullYear() + num)
+  } else {
+    next.setMonth(next.getMonth() + num)
+  }
+  return toInputDate(next)
+}
+
+function formatDisplayDate(dateStr) {
+  if (!dateStr) return '-'
+  const d = new Date(`${dateStr}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return dateStr
+  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
 // ==========================================
@@ -204,12 +321,237 @@ function DetailModal({ entry, onClose }) {
 }
 
 // ==========================================
+// MODAL UBAH DURASI SKORSING (SUPER ADMIN)
+// ==========================================
+function SkorsingModal({ student, onClose, onSave }) {
+  const initialDuration = student?.durationValue || 4
+  const initialUnit = student?.durationUnit || 'Bulan'
+  const startDateStr = student?.startDate || '2026-11-03'
+
+  const [durationValue, setDurationValue] = useState(initialDuration)
+  const [durationUnit, setDurationUnit] = useState(initialUnit)
+  const [endDate, setEndDate] = useState(
+    student?.endDate || computeEndDate(startDateStr, initialDuration, initialUnit)
+  )
+  const [endDateManual, setEndDateManual] = useState(false)
+  const [reason, setReason] = useState(student?.reason || '')
+  const [errorMsg, setErrorMsg] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleDurationChange = (val) => {
+    const parsed = Math.max(1, Number(val) || 1)
+    setDurationValue(parsed)
+    if (!endDateManual) {
+      setEndDate(computeEndDate(startDateStr, parsed, durationUnit))
+    }
+  }
+
+  const handleUnitChange = (unit) => {
+    setDurationUnit(unit)
+    if (!endDateManual) {
+      setEndDate(computeEndDate(startDateStr, durationValue, unit))
+    }
+  }
+
+  const handleEndDateChange = (val) => {
+    setEndDate(val)
+    setEndDateManual(true)
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!reason.trim()) {
+      setErrorMsg('Keterangan / alasan skorsing wajib diisi.')
+      return
+    }
+    setErrorMsg('')
+    setSubmitting(true)
+    try {
+      await onSave({
+        studentId: student.id,
+        durationValue: Number(durationValue) || 1,
+        durationUnit,
+        endDate,
+        reason: reason.trim(),
+      })
+      onClose()
+    } catch (err) {
+      setErrorMsg(errorMessage(err, 'Gagal menyimpan perubahan skorsing'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
+      <div className="w-full max-w-[460px] overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+              <Ban size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Ubah Durasi Skorsing (Super Admin)</h3>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                Masukkan lama skorsing sesuai catatan Kaprodi, Manit, atau Kadep.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Tutup"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+          <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-4 py-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mahasiswa Terpilih:</p>
+            <p className="mt-0.5 text-xs font-bold text-slate-900">
+              {student?.name} ({student?.nim})
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700">
+              Durasi Skorsing <span className="text-rose-600">*</span>
+            </label>
+            <div className="mt-1.5 grid grid-cols-[110px_1fr] gap-2.5">
+              <input
+                type="number"
+                min={1}
+                value={durationValue}
+                onChange={(e) => handleDurationChange(e.target.value)}
+                className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                required
+              />
+              <div className="relative">
+                <select
+                  value={durationUnit}
+                  onChange={(e) => handleUnitChange(e.target.value)}
+                  className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3 pr-8 text-xs font-medium text-slate-700 outline-none focus:border-blue-500"
+                >
+                  <option value="Hari">Hari</option>
+                  <option value="Minggu">Minggu</option>
+                  <option value="Bulan">Bulan</option>
+                  <option value="Tahun">Tahun</option>
+                </select>
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+              </div>
+            </div>
+            <p className="mt-1 text-[10.5px] text-slate-400">
+              Dihitung otomatis mulai tanggal dokumen ({formatDisplayDate(startDateStr)}).
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700">
+              Tanggal Berakhir Skorsing (Otomatis / Opsional Edit)
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => handleEndDateChange(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 pr-9 text-xs font-bold text-slate-800 outline-none focus:border-blue-500"
+              />
+              <Calendar
+                size={14}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700">
+              Keterangan / Alasan Skorsing <span className="text-rose-600">*</span>
+            </label>
+            <textarea
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Tuliskan alasan atau catatan skorsing..."
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 outline-none focus:border-blue-500"
+              required
+            />
+          </div>
+
+          {errorMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#B91C1C] disabled:opacity-60"
+            >
+              {submitting && <Loader2 size={13} className="animate-spin" />}
+              Simpan &amp; Keluarkan dari Draf
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ==========================================
 // HALAMAN UTAMA
 // ==========================================
 export default function RiwayatPerubahan() {
+  const navigate = useNavigate()
+  const currentUser = getUser()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const displayName = currentUser?.nama || currentUser?.name || 'Ningrum'
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    }
+    setProfileOpen(false)
+    navigate('/')
+  }
+
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [entries, setEntries] = useState([])
+
+  // TODO: hubungkan daftar mahasiswa diskors & aksi skorsing ke endpoint backend jika sudah tersedia
+  const [skorsingUsers, setSkorsingUsers] = useState([
+    {
+      id: 'mhs-dimas-1',
+      name: 'Dimas Bagus Saputra',
+      nim: '22/506015/SV/22054',
+      prodi: 'TRPL',
+      statusLabel: 'Diskors 4 Bulan (s.d. 3 Maret 2027)',
+      durationValue: 4,
+      durationUnit: 'Bulan',
+      startDate: '2026-11-03',
+      endDate: '2027-03-03',
+      reason: 'Sanksi skorsing akademik berdasarkan catatan pengembalian Kepala Departemen.',
+      active: true,
+    },
+  ])
+  const [skorsingTarget, setSkorsingTarget] = useState(null)
 
   const [role, setRole] = useState('Semua Role')
   const [query, setQuery] = useState('')
@@ -252,6 +594,39 @@ export default function RiwayatPerubahan() {
     setPage(1)
   }
 
+  const handleSaveSkorsing = async ({ studentId, durationValue, durationUnit, endDate, reason }) => {
+    const formattedEnd = endDate ? formatDisplayDate(endDate) : '-'
+    setSkorsingUsers((prev) =>
+      prev.map((u) =>
+        u.id === studentId
+          ? {
+              ...u,
+              durationValue,
+              durationUnit,
+              endDate,
+              reason,
+              active: true,
+              statusLabel: `Diskors ${durationValue} ${durationUnit} (s.d. ${formattedEnd})`,
+            }
+          : u
+      )
+    )
+  }
+
+  const handleCabutSkorsing = (studentId) => {
+    setSkorsingUsers((prev) =>
+      prev.map((u) =>
+        u.id === studentId
+          ? {
+              ...u,
+              active: false,
+              statusLabel: 'Skorsing Dicabut (Aktif)',
+            }
+          : u
+      )
+    )
+  }
+
   const selectCls =
     'h-[42px] w-full appearance-none rounded-xl border border-slate-200 bg-white px-4 pr-9 text-xs text-slate-600 outline-none focus:border-blue-500'
 
@@ -265,7 +640,35 @@ export default function RiwayatPerubahan() {
             <h1 className="text-[20px] font-bold text-[#0F172A]">Riwayat Perubahan</h1>
             <p className="text-[10.5px] text-[#64748B]">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
           </div>
-          <ProfileMenu fallbackName="Super Admin" />
+
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((open) => !open)}
+              className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+            >
+              <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
+              <p className="hidden md:block max-w-[220px] truncate text-[14px] font-bold text-gray-900">
+                {displayName}
+              </p>
+              <ChevronDown
+                size={18}
+                className={`hidden md:block text-gray-500 transition ${
+                  profileOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {profileOpen && (
+              <ProfileDropdown
+                user={currentUser}
+                displayName={displayName}
+                navigate={navigate}
+                handleLogout={handleLogout}
+                setProfileOpen={setProfileOpen}
+              />
+            )}
+          </div>
         </header>
 
         <main className="space-y-5 p-4 sm:p-6">
@@ -307,6 +710,70 @@ export default function RiwayatPerubahan() {
                 </button>
               )
             })}
+          </div>
+
+          {/* MANAJEMEN AKSES • DAFTAR PENGGUNA (TAB MAHASISWA) */}
+          <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+            <h3 className="text-sm font-bold text-slate-900">Manajemen Akses • Daftar Pengguna (Tab Mahasiswa)</h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Super Admin dapat mengubah durasi atau mencabut status skorsing lebih awal jika terdapat ralat keputusan
+              departemen.
+            </p>
+
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-100">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-[#F8FAFC] text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="px-4 py-3">Mahasiswa</th>
+                    <th className="px-4 py-3">Prodi</th>
+                    <th className="px-4 py-3">Status Akun</th>
+                    <th className="px-4 py-3 text-right">Aksi Super Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {skorsingUsers.map((u) => (
+                    <tr key={u.id} className="align-middle hover:bg-slate-50/60">
+                      <td className="px-4 py-4">
+                        <p className="font-bold text-slate-900">{u.name}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">{u.nim}</p>
+                      </td>
+                      <td className="px-4 py-4 font-medium text-slate-600">{u.prodi}</td>
+                      <td className="px-4 py-4">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                            u.active
+                              ? 'border-rose-200 bg-rose-50 text-rose-600'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          <span className="text-[12px] leading-none">•</span>
+                          {u.statusLabel}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSkorsingTarget(u)}
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 shadow-2xs hover:bg-slate-50"
+                          >
+                            Ubah Durasi
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!u.active}
+                            onClick={() => handleCabutSkorsing(u.id)}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            Cabut Skorsing
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* DAFTAR RIWAYAT */}
@@ -421,8 +888,8 @@ export default function RiwayatPerubahan() {
                 <thead>
                   <tr className="border-b border-slate-100 bg-[#F8FAFC] text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="px-5 py-3">Waktu</th>
-                    <th className="px-4 py-3">Pengguna & Role</th>
-                    <th className="px-4 py-3">Modul & Status Aksi</th>
+                    <th className="px-4 py-3">Pengguna &amp; Role</th>
+                    <th className="px-4 py-3">Modul &amp; Status Aksi</th>
                     <th className="px-4 py-3">Rincian Perubahan / Catatan</th>
                     <th className="px-4 py-3 text-center">Aksi</th>
                   </tr>
@@ -486,7 +953,7 @@ export default function RiwayatPerubahan() {
                 <p>Menampilkan {filtered.length} riwayat perubahan</p>
                 {/* TODO: endpoint belum ada — log aktivitas lengkap belum tersedia di API */}
                 <p className="mt-0.5 text-[10px]">
-                  Daftar diturunkan dari status pengajuan & Berita Acara terkini; log aktivitas lengkap belum disediakan backend.
+                  Daftar diturunkan dari status pengajuan &amp; Berita Acara terkini; log aktivitas lengkap belum disediakan backend.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -516,6 +983,13 @@ export default function RiwayatPerubahan() {
       </div>
 
       {selected && <DetailModal entry={selected} onClose={() => setSelected(null)} />}
+      {skorsingTarget && (
+        <SkorsingModal
+          student={skorsingTarget}
+          onClose={() => setSkorsingTarget(null)}
+          onSave={handleSaveSkorsing}
+        />
+      )}
     </div>
   )
 }

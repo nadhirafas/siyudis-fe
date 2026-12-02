@@ -16,7 +16,13 @@ import { useState } from 'react'
 import { getUser, getUserRoles } from '../services/auth'
 import ugmLogo from '../assets/ugm-logo.png'
 
-export default function Sidebar({ admin = false, isOpen, onClose, hideFloatingButton = false }) {
+export default function Sidebar({
+  admin = false,
+  superAdmin = false,
+  isOpen,
+  onClose,
+  hideFloatingButton = false,
+}) {
   const navigate = useNavigate()
   const location = useLocation()
   const [internalOpen, setInternalOpen] = useState(false)
@@ -28,16 +34,20 @@ export default function Sidebar({ admin = false, isOpen, onClose, hideFloatingBu
 
   const currentUser = getUser()
   const userRoles = getUserRoles(currentUser)
-  const hasStafRole = userRoles.includes('staf_akademik') || userRoles.includes('super_admin')
+  const hasSuperRole = userRoles.includes('super_admin')
+  const hasStafRole = userRoles.includes('staf_akademik') || hasSuperRole
 
   const isInSuperPath = location.pathname.startsWith('/super-admin')
   const isInAdminPath = location.pathname.startsWith('/admin')
 
-  const area = isInSuperPath
-    ? 'super'
-    : isInAdminPath || admin || hasStafRole
-    ? 'staf'
-    : 'mahasiswa'
+  // Area Super Admin hanya aktif bila berada di /super-admin/* atau prop superAdmin=true (dan punya role super_admin)
+  const canShowSuperArea = (isInSuperPath || superAdmin) && hasSuperRole
+
+  // Area Staf/Admin aktif bila berada di /admin/* atau prop admin=true (dan bukan area Super Admin)
+  const canShowStafArea =
+    !canShowSuperArea && (isInAdminPath || admin || (!isInSuperPath && hasStafRole))
+
+  const area = canShowSuperArea ? 'super' : canShowStafArea ? 'staf' : 'mahasiswa'
 
   const buildMenus = (base) => [
     { label: 'Dashboard', icon: Home, path: `${base}/dashboard` },

@@ -17,9 +17,59 @@ import Sidebar from '../../components/Sidebar'
 import { getUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminApi'
-import { normalizePengajuan, normalizeProdi, formatDate } from '../../services/normalize'
+import { normalizePengajuan, normalizeProdi } from '../../services/normalize'
 
 const VERIFY_STATUSES = ['submitted', 'checking_akademik', 'student_revision_requested']
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+
+function parseWibDate(value) {
+  if (!value) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+
+  const str = String(value).trim()
+  if (!str) return null
+
+  if (/([zZ]|[+-]\d{2}:\d{2})$/.test(str)) {
+    const d = new Date(str)
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+
+  const dtMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (dtMatch) {
+    const [, y, m, d, hh, mm, ss = '00'] = dtMatch
+    return new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}+07:00`)
+  }
+
+  const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly
+    return new Date(`${y}-${m}-${d}T00:00:00+07:00`)
+  }
+
+  const d = new Date(str)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function formatWibDate(value) {
+  if (!value) return null
+  const str = String(value).trim()
+  const months = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ]
+
+  const plainMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
+  if (plainMatch && !/([zZ]|[+-]\d{2}:\d{2})$/.test(str)) {
+    const [, yStr, mStr, dStr] = plainMatch
+    return `${Number(dStr)} ${months[Number(mStr) - 1]} ${yStr}`
+  }
+
+  const d = parseWibDate(value)
+  if (!d) return null
+
+  const wibDate = new Date(d.getTime() + WIB_OFFSET_MS)
+  return `${wibDate.getUTCDate()} ${months[wibDate.getUTCMonth()]} ${wibDate.getUTCFullYear()}`
+}
 
 function computeStats(items, prodis) {
   const count = (list, statuses) => list.filter((p) => statuses.includes(p.status)).length
@@ -224,9 +274,11 @@ function AdminDashboard() {
 
 function PeriodeBanner({ activeEvent, onAction }) {
   const isOpen = Boolean(activeEvent)
-  const tglMulai = activeEvent?.tgl_mulai ? formatDate(activeEvent.tgl_mulai) : null
-  const tglSelesai = activeEvent?.tgl_selesai ? formatDate(activeEvent.tgl_selesai) : null
-  const tglYudisium = activeEvent?.tgl_yudisium ? formatDate(activeEvent.tgl_yudisium) : null
+  const rawMulai = activeEvent?.tgl_buka ?? activeEvent?.tgl_mulai
+  const rawSelesai = activeEvent?.tgl_tutup ?? activeEvent?.tgl_selesai
+  const tglMulai = rawMulai ? formatWibDate(rawMulai) : null
+  const tglSelesai = rawSelesai ? formatWibDate(rawSelesai) : null
+  const tglYudisium = activeEvent?.tgl_yudisium ? formatWibDate(activeEvent.tgl_yudisium) : null
 
   return (
     <section className="mt-5 flex flex-col justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white px-5 py-3.5 shadow-[0_3px_10px_rgba(0,0,0,0.03)] sm:flex-row sm:items-center">
@@ -238,7 +290,7 @@ function PeriodeBanner({ activeEvent, onAction }) {
         <div className="min-w-0">
           <p className="text-[12.5px] font-bold text-[#151C2D]">
             {isOpen
-              ? `${activeEvent.nama_event || 'Periode Yudisium'} Sedang Aktif`
+              ? `${activeEvent.nama_event || activeEvent.periode || 'Periode Yudisium'} Sedang Aktif`
               : 'Belum Ada Periode Yudisium yang Dibuka'}
           </p>
           <p className="mt-0.5 text-[11px] text-[#687588]">

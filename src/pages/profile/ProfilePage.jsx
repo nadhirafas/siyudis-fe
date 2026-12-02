@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import {
   UserRound,
   Mail,
@@ -28,18 +28,50 @@ import { getProfile, updateProfile } from '../../services/mahasiswaApi'
 import { roleKey } from '../../services/normalize'
 import ugmLogo from '../../assets/ugm-logo.png'
 
+function detectRoleFlags(user, fromSuperAdminState = false) {
+  const collectedKeys = new Set()
+
+  const primaryRole = getRoleName(user) || user?.role || user?.role_name || ''
+  if (primaryRole) {
+    const k = roleKey(primaryRole)
+    if (k) collectedKeys.add(k)
+  }
+
+  const listCandidates = [user?.roles, user?.role_names, user?.raw?.roles]
+  listCandidates.forEach((arr) => {
+    if (!Array.isArray(arr)) return
+    arr.forEach((item) => {
+      const raw = typeof item === 'string' ? item : item?.name ?? item?.nama ?? item?.nama_role ?? ''
+      const k = roleKey(raw)
+      if (k) collectedKeys.add(k)
+    })
+  })
+
+  if (fromSuperAdminState) {
+    collectedKeys.add('super_admin')
+  }
+
+  const isSuperAdmin = collectedKeys.has('super_admin')
+  const isAdminArea =
+    isSuperAdmin ||
+    collectedKeys.has('staf_akademik') ||
+    collectedKeys.has('kaprodi') ||
+    collectedKeys.has('manit') ||
+    collectedKeys.has('kadep')
+
+  return { isSuperAdmin, isAdminArea }
+}
+
 export default function ProfilePage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const fileInputRef = useRef(null)
 
   const [user, setUser] = useState(() => getUser())
-  const key = roleKey(getRoleName(user) || 'mahasiswa')
-  const isAdminArea =
-    key === 'staf_akademik' ||
-    key === 'super_admin' ||
-    key === 'kaprodi' ||
-    key === 'manit' ||
-    key === 'kadep'
+  const { isSuperAdmin, isAdminArea } = detectRoleFlags(
+    user,
+    Boolean(location.state?.fromSuperAdmin)
+  )
 
   const [nama, setNama] = useState(user?.nama || '')
   const [email, setEmail] = useState(user?.email || '')
@@ -144,7 +176,9 @@ export default function ProfilePage() {
     if (window.history.length > 1) {
       navigate(-1)
     } else {
-      navigate(isAdminArea ? '/admin' : '/dashboard', { replace: true })
+      navigate(isSuperAdmin ? '/super-admin/manajemen-role' : isAdminArea ? '/admin' : '/dashboard', {
+        replace: true,
+      })
     }
   }
 
@@ -199,7 +233,7 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-[#F0F4F8] text-[#111827]">
       {/* SIDEBAR */}
       {isAdminArea ? (
-        <Sidebar admin />
+        <Sidebar admin superAdmin={isSuperAdmin} />
       ) : (
         <StudentSidebar navigate={navigate} />
       )}

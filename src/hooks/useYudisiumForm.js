@@ -14,18 +14,163 @@ import {
 } from '../services/mahasiswaApi'
 import {
   cleanNim,
+  isDuplicateIdentityField,
   isEventOpen,
   isFileType,
+  isSelectLikeField,
   isWhatsappField,
   normalizeActiveForm,
   normalizeMyPengajuan,
+  resolveDocumentBadges,
+  resolveFieldOptions,
   uploadRule,
 } from '../services/mahasiswaStatus'
 
 const UPLOAD_FAILED = new Error('upload-failed')
+const DRAFT_STORAGE_PREFIX = 'siyudis_yudisium_draft_'
+const IDB_NAME = 'siyudis_yudisium_files_db'
+const IDB_STORE = 'draft_files'
 
 const stripPhone = (v) => String(v || '').replace(/^\+?62/, '').replace(/^0/, '').replace(/\D/g, '')
 const isWhatsappValid = (v) => /^8\d{8,12}$/.test(v || '')
+const stripProdiCode = (v) =>
+  String(v || '')
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .trim()
+
+function getDraftKey(mode, eventId, userId) {
+  return `${DRAFT_STORAGE_PREFIX}${mode}_${eventId ?? 'default'}_${userId ?? 'anon'}`
+}
+
+function readDraft(key) {
+  if (!key) return null
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeDraft(key, payload) {
+  if (!key) return
+  try {
+    localStorage.setItem(key, JSON.stringify(payload))
+  } catch {
+    // abaikan jika storage penuh
+  }
+}
+
+function clearDraft(key) {
+  if (!key) return
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // abaikan
+  }
+}
+
+/* ---------------- IndexedDB helper untuk berkas draft ---------------- */
+function openFileDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB tidak tersedia'))
+      return
+    }
+    const req = indexedDB.open(IDB_NAME, 1)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: 'storageKey' })
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+async function saveDraftFile(draftKey, fieldId, file) {
+  if (!draftKey || fieldId === undefined || fieldId === null) return
+  const storageKey = `${draftKey}__field_${fieldId}`
+  try {
+    const db = await openFileDb()
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      const store = tx.objectStore(IDB_STORE)
+      if (file instanceof File) {
+        store.put({
+          storageKey,
+          draftKey,
+          fieldId: String(fieldId),
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          lastModified: file.lastModified || Date.now(),
+          blob: file,
+        })
+      } else {
+        store.delete(storageKey)
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch {
+    // abaikan jika IndexedDB gagal diakses
+  }
+}
+
+async function loadDraftFiles(draftKey) {
+  if (!draftKey) return {}
+  try {
+    const db = await openFileDb()
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly')
+      const store = tx.objectStore(IDB_STORE)
+      const req = store.getAll()
+      req.onsuccess = () => {
+        const result = {}
+        const rows = Array.isArray(req.result) ? req.result : []
+        rows.forEach((row) => {
+          if (row?.draftKey === draftKey && row?.blob instanceof Blob) {
+            result[row.fieldId] = new File([row.blob], row.name || 'berkas', {
+              type: row.type || row.blob.type || 'application/octet-stream',
+              lastModified: row.lastModified || Date.now(),
+            })
+          }
+        })
+        resolve(result)
+      }
+      req.onerror = () => reject(req.error)
+    })
+  } catch {
+    return {}
+  }
+}
+
+async function clearDraftFiles(draftKey) {
+  if (!draftKey) return
+  try {
+    const db = await openFileDb()
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      const store = tx.objectStore(IDB_STORE)
+      const req = store.getAllKeys()
+      req.onsuccess = () => {
+        const keys = Array.isArray(req.result) ? req.result : []
+        keys.forEach((k) => {
+          if (String(k).startsWith(`${draftKey}__field_`)) {
+            store.delete(k)
+          }
+        })
+        resolve()
+      }
+      req.onerror = () => reject(tx.error)
+    })
+  } catch {
+    // abaikan
+  }
+}
 
 // Bila form aktif sudah ditutup, definisi field diambil dari data pengajuan itu sendiri
 function formFromPengajuan(p) {
@@ -36,19 +181,21 @@ function formFromPengajuan(p) {
       name: fv.name,
       description: fv.description,
       type: fv.type || 'text',
+      options: null,
       required: fv.required === undefined ? true : Boolean(fv.required),
       visible: true,
       order: fv.order,
       prodiId: null,
+      badges: [],
     }))
     .sort((a, b) => a.order - b.order)
   return { event: p.event, eventId: p.eventId, formName: '', fields }
 }
 
 /**
- * Logika bersama Form Pengajuan (mode 'create') dan Form Edit/Perbaikan (mode 'edit').
- * Data dari API: GET /me, /program-studi, /pengajuan/active-form, /pengajuan/me;
- * submit lewat POST /uploads lalu POST (baru) atau PUT (revisi) /pengajuan.
+- Logika bersama Form Pengajuan (mode 'create') dan Form Edit/Perbaikan (mode 'edit').
+- Data dari API: GET /me, /program-studi, /pengajuan/active-form, /pengajuan/me;
+- submit lewat POST /uploads lalu POST (baru) atau PUT (revisi) /pengajuan.
  */
 export default function useYudisiumForm(mode = 'create') {
   const isEdit = mode === 'edit'
@@ -71,7 +218,14 @@ export default function useYudisiumForm(mode = 'create') {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [changingProdi, setChangingProdi] = useState(false)
+  const [draftReady, setDraftReady] = useState(false)
   const [now] = useState(() => Date.now())
+
+  const draftKey = useMemo(() => {
+    const uid = user?.id ?? user?.nim ?? user?.nomor_induk ?? user?.email ?? 'anon'
+    const eid = activeForm?.eventId ?? activeForm?.event?.id ?? 'default'
+    return getDraftKey(mode, eid, uid)
+  }, [mode, activeForm, user])
 
   /* ---------------- load awal ---------------- */
   useEffect(() => {
@@ -83,7 +237,7 @@ export default function useYudisiumForm(mode = 'create') {
       getActiveForm().catch(() => null),
       getMyPengajuan().catch(() => null),
     ])
-      .then(([profileRaw, prodis, formRaw, pengajuanRaw]) => {
+      .then(async ([profileRaw, prodis, formRaw, pengajuanRaw]) => {
         if (cancelled) return
 
         const merged =
@@ -106,17 +260,23 @@ export default function useYudisiumForm(mode = 'create') {
 
         let form = normalizeActiveForm(formRaw)
         if (formRaw && form && form.fields.length === 0) {
-          // Bantu diagnosa: lihat struktur response di Console bila form tampil kosong
           console.warn('[SIYUDIS] active-form tidak berisi field yang terbaca. Response mentah:', formRaw)
         }
         if (isEdit && p && (!form || form.fields.length === 0)) form = formFromPengajuan(p)
         setActiveForm(form)
 
-        setProfile({
+        const baseProfile = {
           name: merged?.nama || merged?.name || '',
           nim: cleanNim(merged?.nomor_induk || merged?.nim),
           prodiId: String(merged?.program_studi_id ?? merged?.program_studi?.id ?? ''),
-        })
+        }
+
+        const uid = merged?.id ?? merged?.nim ?? merged?.nomor_induk ?? merged?.email ?? 'anon'
+        const eid = form?.eventId ?? form?.event?.id ?? 'default'
+        const activeDraftKey = getDraftKey(mode, eid, uid)
+        const savedDraft = readDraft(activeDraftKey)
+        const savedDraftFiles = await loadDraftFiles(activeDraftKey)
+        if (cancelled) return
 
         if (isEdit && p && form) {
           const nextValues = {}
@@ -137,9 +297,33 @@ export default function useYudisiumForm(mode = 'create') {
               nextValues[f.id] = isWhatsappField(f) ? stripPhone(fv.value) : String(fv.value)
             }
           })
-          setValues(nextValues)
-          setFiles(nextFiles)
+          setProfile(baseProfile)
+          setValues(
+            savedDraft?.values && typeof savedDraft.values === 'object'
+              ? { ...nextValues, ...savedDraft.values }
+              : nextValues
+          )
+          setFiles({ ...nextFiles, ...savedDraftFiles })
+          if (typeof savedDraft?.integrityChecked === 'boolean') {
+            setIntegrityChecked(savedDraft.integrityChecked)
+          }
+        } else {
+          setProfile({
+            name: savedDraft?.profile?.name || baseProfile.name,
+            nim: savedDraft?.profile?.nim || baseProfile.nim,
+            prodiId: savedDraft?.profile?.prodiId || baseProfile.prodiId,
+          })
+          if (savedDraft?.values && typeof savedDraft.values === 'object') {
+            setValues(savedDraft.values)
+          }
+          if (Object.keys(savedDraftFiles).length > 0) {
+            setFiles(savedDraftFiles)
+          }
+          if (typeof savedDraft?.integrityChecked === 'boolean') {
+            setIntegrityChecked(savedDraft.integrityChecked)
+          }
         }
+        setDraftReady(true)
       })
       .catch((err) => {
         if (!cancelled) setLoadError(errorMessage(err, 'Gagal memuat formulir pengajuan'))
@@ -151,18 +335,66 @@ export default function useYudisiumForm(mode = 'create') {
     return () => {
       cancelled = true
     }
-  }, [isEdit, navigate])
+  }, [isEdit, mode, navigate])
+
+  /* ---------------- simpan draft lokal agar tahan refresh ---------------- */
+  useEffect(() => {
+    if (!draftReady || !draftKey) return
+    writeDraft(draftKey, {
+      profile,
+      values,
+      integrityChecked,
+    })
+  }, [draftReady, draftKey, profile, values, integrityChecked])
 
   /* ---------------- turunan ---------------- */
   const fields = useMemo(() => activeForm?.fields ?? [], [activeForm])
-  const textFields = useMemo(() => fields.filter((f) => !isFileType(f.type)), [fields])
+
+  const prodiListSorted = useMemo(
+    () =>
+      prodiList.map((p) => {
+        const rawLabel = String(p.nama ?? p.nama_prodi ?? p.nama_program_studi ?? '').trim()
+        return {
+          id: String(p.id),
+          kode: String(p.kode ?? p.kode_prodi ?? '').trim(),
+          label: stripProdiCode(rawLabel) || rawLabel,
+        }
+      }),
+    [prodiList]
+  )
+
+  const selectedProdi = useMemo(() => {
+    const target = stripProdiCode(profile.prodiId).toLowerCase()
+    return (
+      prodiListSorted.find(
+        (p) =>
+          p.id.toLowerCase() === target ||
+          p.kode.toLowerCase() === target ||
+          stripProdiCode(p.label).toLowerCase() === target
+      ) || null
+    )
+  }, [prodiListSorted, profile.prodiId])
+
+  // Pisahkan field identitas duplikat (Nama, NIM, Prodi) agar tidak muncul dua kali di Identitas Diri
+  const textFields = useMemo(
+    () => fields.filter((f) => !isFileType(f.type) && !isDuplicateIdentityField(f)),
+    [fields]
+  )
+
   const fileFields = useMemo(() => fields.filter((f) => isFileType(f.type)), [fields])
 
-  // Bentuk yang dipakai <DocumentCard />
+  // Bentuk yang dipakai <DocumentCard /> beserta badge sesuai desain & aturan prodi
   const documents = useMemo(
     () =>
       fileFields.map((f, idx) => {
         const rule = uploadRule(f.type)
+        const badges = resolveDocumentBadges({
+          title: f.name,
+          description: f.description,
+          required: f.required,
+          badges: f.badges,
+          badge: f.required ? undefined : 'Opsional',
+        })
         return {
           id: f.id,
           no: idx + 1,
@@ -170,7 +402,9 @@ export default function useYudisiumForm(mode = 'create') {
           description: f.description,
           accept: rule.accept,
           type: rule.label,
-          badge: f.required ? undefined : 'Opsional',
+          badge: badges[0],
+          optionalBadge: badges[1],
+          badges,
         }
       }),
     [fileFields]
@@ -181,8 +415,8 @@ export default function useYudisiumForm(mode = 'create') {
   const editBlocked = isEdit && pengajuan ? pengajuan.status !== 'submitted' : false
 
   const prodiOptions = useMemo(
-    () => prodiList.map((p) => ({ value: String(p.id), label: p.nama ?? p.nama_prodi ?? p.nama_program_studi ?? '' })),
-    [prodiList]
+    () => prodiListSorted.map((p) => ({ value: p.id, label: p.label })),
+    [prodiListSorted]
   )
 
   /* ---------------- validasi ---------------- */
@@ -190,10 +424,11 @@ export default function useYudisiumForm(mode = 'create') {
     const errs = {}
     if (!profile.name.trim()) errs.name = 'Kolom ini wajib diisi.'
     if (!profile.nim.trim()) errs.nim = 'Kolom ini wajib diisi.'
-    if (!profile.prodiId) errs.prodi = 'Pilih salah satu program studi.'
+    if (!String(profile.prodiId || '').trim()) errs.prodi = 'Pilih salah satu program studi.'
 
     textFields.forEach((f) => {
-      const v = String(values[f.id] ?? '').trim()
+      const raw = values[f.id]
+      const v = String(raw ?? '').trim()
       const key = `f_${f.id}`
       if (isWhatsappField(f)) {
         if ((f.required || v) && !isWhatsappValid(v)) {
@@ -207,6 +442,19 @@ export default function useYudisiumForm(mode = 'create') {
         errs[key] = 'Tautan harus diawali http:// atau https://.'
       } else if (v && String(f.type).toLowerCase() === 'number' && Number.isNaN(Number(v))) {
         errs[key] = 'Isian harus berupa angka.'
+      } else if (v && isSelectLikeField(f)) {
+        const opts = resolveFieldOptions(f)
+        if (opts.length > 0) {
+          const normalized = stripProdiCode(v).toLowerCase()
+          const exists = opts.some(
+            (o) =>
+              stripProdiCode(o.value ?? '').toLowerCase() === normalized ||
+              stripProdiCode(o.label ?? '').toLowerCase() === normalized
+          )
+          if (!exists) {
+            errs[key] = `${f.name} tidak sesuai pilihan yang tersedia.`
+          }
+        }
       }
     })
     return errs
@@ -249,12 +497,22 @@ export default function useYudisiumForm(mode = 'create') {
     setValues((prev) => ({ ...prev, [fieldId]: value }))
     setServerErrors((prev) => ({ ...prev, [`f_${fieldId}`]: '' }))
   }
-  const setFile = (fieldId, file) => setFiles((prev) => ({ ...prev, [fieldId]: file }))
+  const setFile = (fieldId, file) => {
+    setFiles((prev) => {
+      const next = { ...prev }
+      if (file) next[fieldId] = file
+      else delete next[fieldId]
+      return next
+    })
+    if (draftKey) {
+      saveDraftFile(draftKey, fieldId, file instanceof File ? file : null)
+    }
+  }
   const setFileError = (fieldId, message) => setFileErrors((prev) => ({ ...prev, [fieldId]: message }))
 
-  // Form yang tampil difilter backend sesuai prodi mahasiswa -> ganti prodi = simpan ke /me lalu muat ulang form
   const changeProdi = async (prodiId) => {
     setProfile((prev) => ({ ...prev, prodiId }))
+    setServerErrors((prev) => ({ ...prev, prodi: '' }))
     if (!prodiId) return
     setChangingProdi(true)
     setSubmitError('')
@@ -284,7 +542,6 @@ export default function useYudisiumForm(mode = 'create') {
     setSubmitError('')
     setServerErrors({})
 
-    // field yang dikirim, urut sama dengan indeks `field_values.N` pada error 422 Laravel
     const sentIds = []
 
     try {
@@ -328,6 +585,14 @@ export default function useYudisiumForm(mode = 'create') {
         let value
         if (isFileType(f.type)) {
           value = urls[f.id]
+        } else if (isDuplicateIdentityField(f)) {
+          const lowerName = String(f.name || '').toLowerCase()
+          if (lowerName.includes('nama')) value = profile.name.trim()
+          else if (lowerName.includes('nim') || lowerName.includes('induk')) value = profile.nim.trim()
+          else if (lowerName.includes('prodi') || lowerName.includes('studi')) {
+            const cleanLabel = stripProdiCode(selectedProdi?.label || profile.prodiId || '')
+            value = cleanLabel || String(profile.prodiId || '').trim()
+          }
         } else {
           const raw = String(values[f.id] ?? '').trim()
           value = isWhatsappField(f) && raw ? `+62${raw}` : raw
@@ -347,6 +612,8 @@ export default function useYudisiumForm(mode = 'create') {
         })
       }
 
+      clearDraft(draftKey)
+      await clearDraftFiles(draftKey)
       navigate('/pelacakan-yudisium')
     } catch (err) {
       if (err === UPLOAD_FAILED) {
@@ -354,16 +621,33 @@ export default function useYudisiumForm(mode = 'create') {
       } else if (err instanceof ApiError) {
         if (err.status === 422 && err.errors) {
           const next = {}
+          const collectedMessages = []
           Object.entries(err.errors).forEach(([key, msgs]) => {
-            const m = key.match(/^field_values\.(\d+)\./)
-            if (m && sentIds[Number(m[1])] !== undefined) {
-              next[`f_${sentIds[Number(m[1])]}`] = [].concat(msgs).join(' ')
+            const joinedMsg = [].concat(msgs).join(' ').trim()
+            if (joinedMsg && !collectedMessages.includes(joinedMsg)) {
+              collectedMessages.push(joinedMsg)
+            }
+            const mIndex = key.match(/^field_values\.(\d+)/)
+            if (mIndex && sentIds[Number(mIndex[1])] !== undefined) {
+              next[`f_${sentIds[Number(mIndex[1])]}`] = joinedMsg
+            }
+            const mField = key.match(/^field_(\d+)/)
+            if (mField) {
+              next[`f_${mField[1]}`] = joinedMsg
             }
           })
           setServerErrors(next)
+          setSubmitError(
+            collectedMessages.length > 0
+              ? collectedMessages.join(' · ')
+              : errorMessage(err, 'Pengajuan gagal dikirim')
+          )
+        } else {
+          setSubmitError(errorMessage(err, 'Pengajuan gagal dikirim'))
         }
-        setSubmitError(errorMessage(err, 'Pengajuan gagal dikirim'))
         if (err.status === 409 && !isEdit) {
+          clearDraft(draftKey)
+          await clearDraftFiles(draftKey)
           setTimeout(() => navigate('/pelacakan-yudisium'), 1800)
         }
       } else {

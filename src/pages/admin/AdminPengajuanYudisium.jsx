@@ -58,12 +58,12 @@ const PAGE_SIZE = 10
    KONFIGURASI DATA PENILAIAN (9 field, sesuai API)
 ========================================================= */
 const PENILAIAN_FIELDS = [
-  { key: 'ipk', label: 'IPK', type: 'number', step: '0.01', placeholder: '3.75' },
-  { key: 'persen_nilai_d', label: 'Persentase Nilai D (%)', type: 'number', step: '0.01', placeholder: '0' },
-  { key: 'sks_ditempuh', label: 'SKS Ditempuh', type: 'number', step: '1', placeholder: '144' },
-  { key: 'similarity_index', label: 'Similarity Index (%)', type: 'number', step: '0.01', placeholder: '18.5' },
-  { key: 'skor_bahasa_inggris', label: 'Skor Bahasa Inggris', type: 'number', step: '1', placeholder: '500' },
-  { key: 'sertifikat_level', label: 'Level Sertifikat', type: 'text', placeholder: 'Internasional' },
+  { key: 'ipk', label: 'IPK', type: 'number', step: '0.01', placeholder: '3.75', required: true },
+  { key: 'persen_nilai_d', label: 'Persentase Nilai D (%)', type: 'number', step: '0.01', placeholder: '0', required: true },
+  { key: 'sks_ditempuh', label: 'SKS Ditempuh', type: 'number', step: '1', placeholder: '144', required: true },
+  { key: 'similarity_index', label: 'Similarity Index (%)', type: 'number', step: '0.01', placeholder: '18.5', required: true },
+  { key: 'skor_bahasa_inggris', label: 'Skor Bahasa Inggris', type: 'number', step: '1', placeholder: '500', required: true },
+  { key: 'sertifikat_level', label: 'Level Sertifikat', type: 'text', placeholder: 'Internasional', required: false },
   {
     key: 'status_judul_pa',
     label: 'Status Judul PA',
@@ -72,9 +72,10 @@ const PENILAIAN_FIELDS = [
       ['disetujui', 'Disetujui'],
       ['tidak_disetujui', 'Tidak disetujui'],
     ],
+    required: true,
   },
-  { key: 'sertifikat_kompetensi', label: 'Sertifikat Kompetensi', type: 'text', placeholder: 'BNSP Junior Web Developer' },
-  { key: 'status_bebas_pelanggaran', label: 'Bebas Pelanggaran Etik', type: 'boolean' },
+  { key: 'sertifikat_kompetensi', label: 'Sertifikat Kompetensi', type: 'text', placeholder: 'BNSP Junior Web Developer', required: false },
+  { key: 'status_bebas_pelanggaran', label: 'Bebas Pelanggaran Etik', type: 'boolean', required: false },
 ]
 
 const EMPTY_PENILAIAN = {
@@ -102,74 +103,246 @@ const CAN_SEND_CONFIRMATION = [
 // (hanya data penilaian yang bisa disimpan lewat PUT /staf-akademik/pengajuan/{id}/penilaian).
 const IDENTITY_EDITABLE = false
 
+function parseBooleanValue(val) {
+  if (typeof val === 'boolean') return val
+  if (typeof val === 'number') return val !== 0
+  if (typeof val === 'string') {
+    const s = val.trim().toLowerCase()
+    if (['true', '1', 'ya', 'yes', 'bebas', 'lulus', 'disetujui'].includes(s)) return true
+    if (['false', '0', 'tidak', 'no', 'belum', 'tidak_disetujui'].includes(s)) return false
+  }
+  return Boolean(val)
+}
+
+function collectPenilaianSources(raw = {}) {
+  if (!raw || typeof raw !== 'object') return []
+  const candidates = [
+    raw.penilaian,
+    raw.data_penilaian,
+    raw.penilaian_yudisium,
+    raw.penilaian_akademik,
+    raw.akademik,
+    raw.data,
+    raw.submission,
+    raw.pengajuan,
+    Array.isArray(raw.riwayat_penilaian) ? raw.riwayat_penilaian[raw.riwayat_penilaian.length - 1] : null,
+    Array.isArray(raw.penilaian_list) ? raw.penilaian_list[raw.penilaian_list.length - 1] : null,
+    raw,
+  ]
+  return candidates.filter((c) => c && typeof c === 'object')
+}
+
+function extractFromArrayEntries(raw = {}, key) {
+  const arrKeys = ['penilaian_items', 'items', 'detail_penilaian', 'jawaban', 'answers', 'isian', 'field_values', 'values']
+  for (const k of arrKeys) {
+    const arr = raw?.[k]
+    if (!Array.isArray(arr)) continue
+    const found = arr.find((item) => {
+      if (!item || typeof item !== 'object') return false
+      const fieldKey =
+        item.key ?? item.field_key ?? item.code ?? item.nama_field ?? item.field?.key ?? item.field?.code ?? ''
+      return String(fieldKey).toLowerCase() === key.toLowerCase()
+    })
+    if (found) {
+      return found.value ?? found.nilai ?? found.jawaban ?? found.answer ?? found.text
+    }
+  }
+  return undefined
+}
+
 function penilaianFromRaw(raw = {}) {
-  const src = raw.penilaian ?? raw.data_penilaian ?? raw.penilaian_yudisium ?? raw
+  const sources = collectPenilaianSources(raw)
   const out = { ...EMPTY_PENILAIAN }
+
   PENILAIAN_FIELDS.forEach(({ key, type }) => {
-    const v = src?.[key]
-    if (v === undefined || v === null) return
-    out[key] = type === 'boolean' ? Boolean(v) : String(v)
+    let foundValue
+    for (const src of sources) {
+      if (Object.prototype.hasOwnProperty.call(src, key) && src[key] !== undefined && src[key] !== null) {
+        foundValue = src[key]
+        break
+      }
+      const fromArr = extractFromArrayEntries(src, key)
+      if (fromArr !== undefined && fromArr !== null) {
+        foundValue = fromArr
+        break
+      }
+    }
+
+    if (foundValue === undefined || foundValue === null) return
+
+    if (type === 'boolean') {
+      out[key] = parseBooleanValue(foundValue)
+    } else if (type === 'select' && key === 'status_judul_pa') {
+      const normalized = String(foundValue).trim().toLowerCase().replace(/\s+/g, '_')
+      if (['disetujui', 'approved', 'setuju'].includes(normalized)) {
+        out[key] = 'disetujui'
+      } else if (['tidak_disetujui', 'rejected', 'ditolak', 'tidak'].includes(normalized)) {
+        out[key] = 'tidak_disetujui'
+      } else {
+        out[key] = String(foundValue).trim()
+      }
+    } else {
+      out[key] = String(foundValue)
+    }
   })
+
   return out
+}
+
+function hasAnyPenilaianData(obj = {}) {
+  return PENILAIAN_FIELDS.some(({ key, type }) => {
+    const v = obj[key]
+    if (type === 'boolean') return Boolean(v)
+    return v !== '' && v !== null && v !== undefined
+  })
+}
+
+function validateRequiredPenilaian(form) {
+  const missing = []
+  PENILAIAN_FIELDS.forEach((f) => {
+    if (!f.required) return
+    const v = form[f.key]
+    if (v === '' || v === null || v === undefined || String(v).trim() === '') {
+      missing.push(`${f.label} wajib diisi.`)
+    }
+  })
+  return missing
 }
 
 function penilaianPayload(form) {
   const body = {}
   PENILAIAN_FIELDS.forEach(({ key, type }) => {
     const v = form[key]
-    if (type === 'boolean') body[key] = Boolean(v)
-    else if (type === 'number') body[key] = v === '' ? null : Number(v)
-    else body[key] = v === '' ? null : v
+    if (type === 'boolean') {
+      body[key] = Boolean(v)
+    } else if (type === 'number') {
+      if (v === '' || v === null || v === undefined || String(v).trim() === '') {
+        body[key] = null
+      } else {
+        const num = Number(v)
+        body[key] = Number.isNaN(num) ? null : num
+      }
+    } else {
+      body[key] = v === '' || v === null || v === undefined ? null : String(v).trim()
+    }
   })
   return body
 }
 
 /* =========================================================
-   HELPER FORMAT TANGGAL & WAKTU (SESUAI DESAIN)
+   HELPER FORMAT TANGGAL & WAKTU (KONSISTEN WIB / +07:00)
 ========================================================= */
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+
+function parseAsWibDate(value) {
+  if (!value) return null
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+
+  const str = String(value).trim()
+  if (!str) return null
+
+  if (/([zZ]|[+-]\d{2}:\d{2})$/.test(str)) {
+    const d = new Date(str)
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+
+  const dtMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (dtMatch) {
+    const [, y, m, d, hh, mm, ss = '00'] = dtMatch
+    return new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}+07:00`)
+  }
+
+  const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly
+    return new Date(`${y}-${m}-${d}T00:00:00+07:00`)
+  }
+
+  const d = new Date(str)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function getWibParts(value) {
+  if (!value) return null
+  const str = String(value).trim()
+
+  const plainMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
+  if (plainMatch && !/([zZ]|[+-]\d{2}:\d{2})$/.test(str)) {
+    const [, yStr, mStr, dStr, hhStr, mmStr] = plainMatch
+    return {
+      year: Number(yStr),
+      month: Number(mStr) - 1,
+      monthNum: mStr,
+      day: Number(dStr),
+      dayStr: dStr,
+      hour: hhStr,
+      minute: mmStr,
+    }
+  }
+
+  const d = parseAsWibDate(value)
+  if (!d) return null
+
+  const wibDate = new Date(d.getTime() + WIB_OFFSET_MS)
+  const pad = (n) => String(n).padStart(2, '0')
+
+  return {
+    year: wibDate.getUTCFullYear(),
+    month: wibDate.getUTCMonth(),
+    monthNum: pad(wibDate.getUTCMonth() + 1),
+    day: wibDate.getUTCDate(),
+    dayStr: pad(wibDate.getUTCDate()),
+    hour: pad(wibDate.getUTCHours()),
+    minute: pad(wibDate.getUTCMinutes()),
+  }
+}
+
 function formatIndoDate(value) {
   if (!value) return '-'
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return String(value)
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  })
+  const parts = getWibParts(value)
+  if (!parts) return String(value)
+  const months = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ]
+  return `${parts.day} ${months[parts.month]} ${parts.year}`
 }
 
 function formatIndoShortDate(value) {
   if (!value) return '-'
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return String(value)
-  return d.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+  const parts = getWibParts(value)
+  if (!parts) return String(value)
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ]
+  return `${parts.day} ${months[parts.month]} ${parts.year}`
 }
 
 function toDateInput(value) {
   if (!value) return ''
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const parts = getWibParts(value)
+  if (!parts) return ''
+  return `${parts.year}-${parts.monthNum}-${parts.dayStr}`
 }
 
 function toTimeInput(value, fallback = '23:59') {
   if (!value) return fallback
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return fallback
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const str = String(value).trim()
+  if (/^\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+    return str.slice(0, 5)
+  }
+  const parts = getWibParts(value)
+  if (!parts) return fallback
+  return `${parts.hour}:${parts.minute}`
 }
 
 function combineDateTime(dateStr, timeStr = '00:00') {
   if (!dateStr) return null
   const cleanTime = timeStr && /^\d{2}:\d{2}/.test(timeStr) ? timeStr.slice(0, 5) : '00:00'
-  const dt = new Date(`${dateStr}T${cleanTime}:00`)
-  return Number.isNaN(dt.getTime()) ? null : dt.toISOString()
+  return `${dateStr} ${cleanTime}:00`
 }
 
 /* =========================================================
@@ -213,6 +386,42 @@ function normalizeItem(it, idx) {
   }
 }
 
+function resolveTtl(raw = {}, user = {}) {
+  const direct =
+    raw.ttl ??
+    raw.tempat_tanggal_lahir ??
+    raw.tempat_tgl_lahir ??
+    user.ttl ??
+    user.tempat_tanggal_lahir ??
+    user.tempat_tgl_lahir ??
+    ''
+  if (String(direct).trim()) return String(direct).trim()
+
+  const tempat = raw.tempat_lahir ?? user.tempat_lahir ?? ''
+  const tgl = raw.tanggal_lahir ?? user.tanggal_lahir ?? ''
+  if (tempat && tgl) return `${tempat}, ${formatIndoDate(tgl)}`
+  if (tempat) return String(tempat).trim()
+  if (tgl) return formatIndoDate(tgl)
+  return ''
+}
+
+function resolveDosenPembimbing(raw = {}, user = {}) {
+  const direct =
+    raw.dosen_pembimbing ??
+    raw.dospem ??
+    raw.pembimbing_utama ??
+    raw.dosen_pembimbing_1 ??
+    raw.dospem_1 ??
+    user.dosen_pembimbing ??
+    user.dospem ??
+    user.pembimbing_utama ??
+    ''
+  if (typeof direct === 'object' && direct !== null) {
+    return String(direct.nama ?? direct.name ?? '').trim()
+  }
+  return String(direct ?? '').trim()
+}
+
 function extractDetail(raw = {}) {
   const user = raw.user || raw.mahasiswa || {}
   const items = [...toItems(raw, ANSWER_KEYS), ...toItems(raw, DOC_KEYS)].map(normalizeItem)
@@ -226,8 +435,8 @@ function extractDetail(raw = {}) {
   const isDoc = (it) => Boolean(it.file) || ['pdf', 'image', 'file'].includes(String(it.type).toLowerCase())
   return {
     whatsapp: raw.whatsapp ?? raw.no_wa ?? raw.no_hp ?? user.whatsapp ?? user.no_wa ?? '',
-    ttl: raw.ttl ?? raw.tempat_tanggal_lahir ?? user.ttl ?? '',
-    dosenPembimbing: raw.dosen_pembimbing ?? raw.dospem ?? user.dosen_pembimbing ?? '',
+    ttl: resolveTtl(raw, user),
+    dosenPembimbing: resolveDosenPembimbing(raw, user),
     predikat: raw.predikat_kelulusan ?? raw.predikat ?? '',
     videoLink: raw.tautan_video ?? raw.link_video ?? raw.video_presentasi ?? '',
     documents: unique.filter(isDoc),
@@ -561,11 +770,17 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
   const [replacedFiles, setReplacedFiles] = useState({})
   const [showRaw, setShowRaw] = useState(false)
 
-  const applyDetail = useCallback((data) => {
+  const applyDetail = useCallback((data, fallbackForm = null) => {
     setRaw(data)
     const norm = normalizePengajuan(data)
     const det = extractDetail(data)
-    setForm(det.penilaian)
+    if (hasAnyPenilaianData(det.penilaian)) {
+      setForm(det.penilaian)
+    } else if (fallbackForm && hasAnyPenilaianData(fallbackForm)) {
+      setForm(fallbackForm)
+    } else {
+      setForm(det.penilaian)
+    }
     setIdentityDraft({
       nama: norm.nama || '',
       nim: norm.nim || '',
@@ -601,19 +816,26 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
   const isPeriksa = mode === 'periksa'
   const editable = PENILAIAN_EDITABLE.includes(status)
 
-  const reload = async () => {
+  const reload = async (fallbackForm = null) => {
     const fresh = await getPengajuanStaf(studentId)
-    applyDetail(fresh)
+    applyDetail(fresh, fallbackForm)
     onChanged()
   }
 
-  const run = async (name, action, successText) => {
-    setBusy(name)
+  const handleSaveEdit = async () => {
+    setBusy('save')
     setNotice(null)
+    const snapshot = { ...form }
     try {
-      await action()
-      await reload()
-      setNotice({ type: 'success', text: successText })
+      const res = await savePenilaian(studentId, penilaianPayload(snapshot))
+      await reload(snapshot)
+      if (res && typeof res === 'object') {
+        const parsedFromRes = penilaianFromRaw(res)
+        if (hasAnyPenilaianData(parsedFromRes)) {
+          setForm(parsedFromRes)
+        }
+      }
+      setNotice({ type: 'success', text: 'Perubahan data penilaian berhasil disimpan.' })
     } catch (err) {
       setNotice({ type: 'error', text: errorMessage(err, 'Aksi gagal diproses') })
     } finally {
@@ -621,30 +843,39 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
     }
   }
 
-  const handleSaveEdit = () =>
-    run(
-      'save',
-      () => savePenilaian(studentId, penilaianPayload(form)),
-      'Perubahan data penilaian berhasil disimpan.'
-    )
-
-  const handleVerifyAndSend = () =>
-    run(
-      'verify',
-      async () => {
-        if (PENILAIAN_EDITABLE.includes(status)) {
-          await savePenilaian(studentId, penilaianPayload(form))
+  const handleVerifyAndSend = async () => {
+    setBusy('verify')
+    setNotice(null)
+    const snapshot = { ...form }
+    try {
+      if (PENILAIAN_EDITABLE.includes(status)) {
+        const missing = validateRequiredPenilaian(snapshot)
+        if (missing.length > 0) {
+          setNotice({ type: 'error', text: missing.join(' ') })
+          setBusy('')
+          return
         }
-        if (status === 'confirmed_by_student') {
-          await checklistAkhir(studentId)
-        } else if (CAN_SEND_CONFIRMATION.includes(status)) {
-          await kirimKonfirmasi(studentId)
-        }
-      },
-      status === 'confirmed_by_student'
-        ? 'Checklist akhir selesai. Mahasiswa berhasil diverifikasi.'
-        : 'Data dinyatakan benar dan konfirmasi verifikasi telah dikirim.'
-    )
+        await savePenilaian(studentId, penilaianPayload(snapshot))
+      }
+      if (status === 'confirmed_by_student') {
+        await checklistAkhir(studentId)
+      } else if (CAN_SEND_CONFIRMATION.includes(status)) {
+        await kirimKonfirmasi(studentId)
+      }
+      await reload(snapshot)
+      setNotice({
+        type: 'success',
+        text:
+          status === 'confirmed_by_student'
+            ? 'Checklist akhir selesai. Mahasiswa berhasil diverifikasi.'
+            : 'Data dinyatakan benar dan konfirmasi verifikasi telah dikirim.',
+      })
+    } catch (err) {
+      setNotice({ type: 'error', text: errorMessage(err, 'Aksi gagal diproses') })
+    } finally {
+      setBusy('')
+    }
+  }
 
   const inputCls =
     'h-[36px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[11px] text-[#1E293B] outline-none focus:border-[#0A477F] disabled:bg-[#F8FAFC] disabled:text-[#334155]'
@@ -777,9 +1008,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
                         className={inputCls}
                       />
                     ) : (
-                      <div className={readCls}>
-                        {detail.ttl || `${student.prodiNama} • ${formatDate(student.submittedAt, true)}`}
-                      </div>
+                      <div className={readCls}>{detail.ttl || '-'}</div>
                     )}
                   </div>
                   <div>
@@ -792,7 +1021,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
                         className={inputCls}
                       />
                     ) : (
-                      <div className={readCls}>{detail.dosenPembimbing || student.email || '-'}</div>
+                      <div className={readCls}>{detail.dosenPembimbing || '-'}</div>
                     )}
                   </div>
                   <div>
@@ -882,7 +1111,10 @@ function StudentDetailView({ studentId, initialMode = 'periksa', onClose, onChan
                 <div className="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 sm:gap-4 sm:p-5 lg:grid-cols-3">
                   {PENILAIAN_FIELDS.map((f) => (
                     <div key={f.key}>
-                      <label className={labelCls}>{f.label}</label>
+                      <label className={labelCls}>
+                        {f.label}
+                        {f.required && editable && <span className="ml-0.5 text-[#DC2626]">*</span>}
+                      </label>
                       {f.type === 'boolean' ? (
                         <label className="flex h-[36px] cursor-pointer items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[11px] text-[#334155]">
                           <input
@@ -1029,8 +1261,8 @@ function PeriodSection({ events, forms, onReload }) {
 
   const running =
     current?.is_active &&
-    (!current.tgl_buka || new Date(current.tgl_buka).getTime() <= now) &&
-    (!current.tgl_tutup || new Date(current.tgl_tutup).getTime() >= now)
+    (!current.tgl_buka || (parseAsWibDate(current.tgl_buka)?.getTime() ?? 0) <= now) &&
+    (!current.tgl_tutup || (parseAsWibDate(current.tgl_tutup)?.getTime() ?? Infinity) >= now)
 
   const isClosed = Boolean(current) && !current.is_active
 

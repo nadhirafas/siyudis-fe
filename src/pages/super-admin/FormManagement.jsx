@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   X,
   Check,
@@ -10,11 +11,13 @@ import {
   ChevronUp,
   Loader2,
   Plus,
-  RefreshCw
+  RefreshCw,
+  UserRound,
+  LogOut,
 } from 'lucide-react'
 
 import Sidebar from '../../components/Sidebar'
-import ProfileMenu from '../../components/ProfileMenu'
+import { getUser, clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { normalizeProdi } from '../../services/normalize'
 import {
@@ -28,6 +31,86 @@ import {
   deleteField,
   listProgramStudi
 } from '../../services/adminApi'
+
+// ==========================================
+// 1. PROFILE AVATAR & DROPDOWN
+// ==========================================
+function ProfileAvatar({ photo, name = '', size = 'normal' }) {
+  const [imgError, setImgError] = useState(false)
+  const large = size === 'large'
+  const initial = (name || 'S').trim().charAt(0).toUpperCase()
+
+  if (photo && !imgError) {
+    return (
+      <img
+        src={photo}
+        alt="Foto profil"
+        onError={() => setImgError(true)}
+        className={`rounded-full border-4 border-[#EEF2F6] object-cover ${
+          large ? 'h-20 w-20' : 'h-9 w-9 sm:h-10 sm:w-10'
+        }`}
+      />
+    )
+  }
+
+  return (
+    <div
+      className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+      }`}
+    >
+      {initial}
+    </div>
+  )
+}
+
+function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
+  return (
+    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
+      <div className="flex flex-col items-center px-5 pt-6 pb-5">
+        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+          {displayName}
+        </p>
+      </div>
+
+      <div className="h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileOpen(false)
+          navigate('/profile')
+        }}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF5FF]">
+          <UserRound size={20} strokeWidth={1.8} className="text-[#06447B]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-[#172033]">Profil Saya</p>
+          <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
+        </div>
+      </button>
+
+      <div className="mx-5 h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-red-50"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFE5E5]">
+          <LogOut size={20} strokeWidth={2} className="text-[#EF4444]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-red-500">Keluar / Logout</p>
+          <p className="mt-0.5 text-[11px] text-red-400">Akhiri sesi akun di perangkat ini</p>
+        </div>
+      </button>
+    </div>
+  )
+}
 
 // ==========================================
 // 2. TOGGLE SWITCH COMPONENT
@@ -82,6 +165,7 @@ const DATA_TYPES = [
   { value: 'freetext', label: 'Teks Singkat', group: 'identitas' },
   { value: 'number', label: 'Angka', group: 'identitas' },
   { value: 'link', label: 'Tautan/Link', group: 'identitas' },
+  { value: 'single_option', label: 'Pilihan Tunggal', group: 'identitas' },
   { value: 'pdf', label: 'Unggah PDF/PNG', group: 'dokumen' },
   { value: 'image', label: 'Unggah Gambar (JPG/PNG)', group: 'dokumen' }
 ]
@@ -90,6 +174,119 @@ const FILE_TYPES = ['pdf', 'image', 'file', 'png', 'jpg', 'jpeg', 'upload', 'doc
 
 const typeLabel = (t) => DATA_TYPES.find((d) => d.value === t)?.label || t || '-'
 const isFileType = (t) => FILE_TYPES.includes(String(t || '').toLowerCase())
+
+const FOUR_PRODI = [
+  { id: 'tri', kode: 'TRI', nama: 'Teknologi Rekayasa Internet' },
+  { id: 'trpl', kode: 'TRPL', nama: 'Teknologi Rekayasa Perangkat Lunak' },
+  { id: 'tre', kode: 'TRE', nama: 'Teknologi Rekayasa Elektro' },
+  { id: 'trik', kode: 'TRIK', nama: 'Teknologi Rekayasa Instrumentasi dan Kontrol' }
+]
+
+const matchFourProdiKey = (p = {}) => {
+  const text = `${p.kode || ''} ${p.nama || ''}`.toLowerCase()
+  if (text.includes('trik') || text.includes('instrumentasi') || text.includes('kontrol')) return 'trik'
+  if (text.includes('trpl') || text.includes('perangkat lunak')) return 'trpl'
+  if (text.includes('tre') || text.includes('elektro')) return 'tre'
+  if (text.includes('tri') || text.includes('internet')) return 'tri'
+  return null
+}
+
+const getFourProdiList = (apiProdiList = []) => {
+  const byKey = new Map()
+  apiProdiList.forEach((p) => {
+    const k = matchFourProdiKey(p)
+    if (k && !byKey.has(k)) {
+      byKey.set(k, {
+        ...p,
+        id: p.id ?? k,
+        kode: k.toUpperCase(),
+        nama: p.nama || FOUR_PRODI.find((item) => item.id === k)?.nama || k.toUpperCase()
+      })
+    }
+  })
+
+  return FOUR_PRODI.map((fallback) => byKey.get(fallback.id) || fallback)
+}
+
+const buildGeneralProdiRules = (apiProdiList = []) => {
+  const four = getFourProdiList(apiProdiList)
+  return four.map((p) => ({
+    prodiId: String(p.id),
+    action: 'Wajib'
+  }))
+}
+
+const getFieldStatusBadges = (field, prodiList = []) => {
+  const rules = Array.isArray(field.conditionalRules)
+    ? field.conditionalRules.filter((r) => r && (r.prodiId || r.prodi))
+    : []
+
+  if (rules.length > 0) {
+    const wajibList = []
+    const opsionalList = []
+
+    rules.forEach((r) => {
+      const rawId = String(r.prodiId ?? r.prodi ?? '')
+      const matched = prodiList.find(
+        (p) => String(p.id) === rawId || matchFourProdiKey(p) === rawId.toLowerCase()
+      )
+      const label = matched?.kode || matchFourProdiKey({ nama: rawId })?.toUpperCase() || rawId
+      if ((r.action || 'Wajib') === 'Wajib') {
+        if (label) wajibList.push(label)
+      } else {
+        if (label) opsionalList.push(label)
+      }
+    })
+
+    const badges = []
+    if (wajibList.length > 0 && opsionalList.length > 0) {
+      badges.push({ label: `Wajib untuk prodi ${wajibList.join(', ')}`, variant: 'amber' })
+      badges.push({
+        label: opsionalList.length >= 3 ? 'Opsional prodi lain' : `Opsional ${opsionalList.join(', ')}`,
+        variant: 'slate'
+      })
+      return badges
+    }
+    if (wajibList.length > 0) {
+      badges.push({ label: `Wajib untuk prodi ${wajibList.join(', ')}`, variant: 'amber' })
+      return badges
+    }
+    if (opsionalList.length > 0) {
+      badges.push({
+        label: opsionalList.length >= 3 ? 'Opsional prodi lain' : `Opsional ${opsionalList.join(', ')}`,
+        variant: 'slate'
+      })
+      return badges
+    }
+  }
+
+  const lowerName = String(field.name || '').toLowerCase()
+  if (lowerName.includes('sertifikat kompetensi')) {
+    return [
+      { label: 'Wajib untuk prodi TRI', variant: 'amber' },
+      { label: 'Opsional prodi lain', variant: 'slate' }
+    ]
+  }
+  if (lowerName.includes('publikasi') || lowerName.includes('makalah')) {
+    return [
+      { label: 'Wajib', variant: 'rose' },
+      { label: 'Syarat berbeda per angkatan', variant: 'amber' }
+    ]
+  }
+  if (lowerName.includes('alih program') || lowerName.includes('d3')) {
+    return [{ label: 'Khusus mahasiswa Alih Program', variant: 'amber' }]
+  }
+  if (lowerName.includes('bebas lab')) {
+    return [{ label: 'Wajib untuk prodi TRI', variant: 'amber' }]
+  }
+
+  return [
+    {
+      label: field.required ? 'Wajib' : 'Opsional',
+      variant: 'rose'
+    }
+  ]
+}
 
 const GROUPS = { IDENTITAS: 'Identitas Diri', DOKUMEN: 'Dokumen Persyaratan' }
 
@@ -124,6 +321,21 @@ const EMPTY_NEW = {
 // 4. MAIN FORM MANAGEMENT PAGE
 // ==========================================
 export default function SuperAdminFormManagement() {
+  const navigate = useNavigate()
+  const currentUser = getUser()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const displayName = currentUser?.nama || currentUser?.name || 'Ningrum'
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    }
+    setProfileOpen(false)
+    navigate('/')
+  }
+
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(true)
   const [fieldsLoading, setFieldsLoading] = useState(false)
@@ -153,10 +365,11 @@ export default function SuperAdminFormManagement() {
   }
 
   const selectedForm = forms.find((f) => String(f.id) === String(selectedFormId)) || null
+  const displayProdiList = useMemo(() => getFourProdiList(prodiList), [prodiList])
 
   const prodiName = (id) => {
     if (!id) return 'Semua program studi'
-    const p = prodiList.find((x) => String(x.id) === String(id))
+    const p = displayProdiList.find((x) => String(x.id) === String(id))
     return p ? p.kode || p.nama : `Prodi #${id}`
   }
 
@@ -284,9 +497,19 @@ export default function SuperAdminFormManagement() {
         if (!formId) throw new Error('Form baru gagal dibuat: server tidak mengembalikan ID form.')
         await loadForms(formId)
       }
-      await createField(formId, body)
+      const createdField = await createField(formId, body)
+      const createdId = createdField?.data?.id ?? createdField?.id
       setIsAddModalOpen(false)
       await loadFields(formId)
+      if (newFieldData.conditionalRules?.length && createdId) {
+        setFields((prev) =>
+          prev.map((item) =>
+            String(item.id) === String(createdId)
+              ? { ...item, conditionalRules: newFieldData.conditionalRules }
+              : item
+          )
+        )
+      }
       notify('success', 'Field baru berhasil ditambahkan!')
     } catch (err) {
       notify('error', errorMessage(err, 'Gagal menambahkan field'))
@@ -374,16 +597,44 @@ export default function SuperAdminFormManagement() {
   )
 
   const headerBar = (
-      <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-[#E2E8F0] bg-white px-4 lg:px-8 pl-14 lg:pl-8">
-        <div>
-          <h1 className="text-[20px] font-bold text-[#0F172A]">Form Pengajuan Yudisium</h1>
-          <p className="text-[10.5px] text-[#64748B]">
-            Sistem Informasi Yudisium Terpadu DTEDI SV UGM
+    <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-[#E2E8F0] bg-white px-4 lg:px-8 pl-14 lg:pl-8">
+      <div>
+        <h1 className="text-[20px] font-bold text-[#0F172A]">Form Pengajuan</h1>
+        <p className="text-[10.5px] text-[#64748B]">
+          Sistem Informasi Yudisium Terpadu DTEDI SV UGM
+        </p>
+      </div>
+
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setProfileOpen((open) => !open)}
+          className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+        >
+          <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
+          <p className="hidden md:block max-w-[220px] truncate text-[14px] font-bold text-gray-900">
+            {displayName}
           </p>
-        </div>
-        <ProfileMenu fallbackName="Ningrum" />
-      </header>
-    )
+          <ChevronDown
+            size={18}
+            className={`hidden md:block text-gray-500 transition ${
+              profileOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {profileOpen && (
+          <ProfileDropdown
+            user={currentUser}
+            displayName={displayName}
+            navigate={navigate}
+            handleLogout={handleLogout}
+            setProfileOpen={setProfileOpen}
+          />
+        )}
+      </div>
+    </header>
+  )
 
   // ==========================================
   // VIEW: PRATINJAU FORM MAHASISWA
@@ -476,63 +727,93 @@ export default function SuperAdminFormManagement() {
   // ==========================================
   // KOMPONEN BARIS FIELD
   // ==========================================
-  const renderFieldRow = (field, idx, list, padded) => (
-    <div
-      key={field.id}
-      className={`flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/50 p-3.5 hover:border-slate-200 transition ${
-        field.visible ? '' : 'opacity-60'
-      }`}
-    >
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="flex flex-col text-slate-300">
-          <button
-            type="button"
-            disabled={idx === 0 || saving}
-            onClick={() => handleMove(field, -1)}
-            className="hover:text-slate-600 disabled:opacity-30"
-          >
-            <ChevronUp size={14} />
-          </button>
-          <button
-            type="button"
-            disabled={idx === list.length - 1 || saving}
-            onClick={() => handleMove(field, 1)}
-            className="hover:text-slate-600 disabled:opacity-30"
-          >
-            <ChevronDown size={14} />
-          </button>
-        </div>
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-600">
-          {padded ? String(idx + 1).padStart(2, '0') : idx + 1}
-        </span>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-800">{field.name}</span>
-            <span className="rounded bg-slate-200/70 px-2 py-0.5 text-[10px] text-slate-600 font-medium">
-              {typeLabel(field.type)}
-            </span>
-            {field.prodiId && (
-              <span className="rounded bg-amber-100/80 px-2 py-0.5 text-[9px] font-bold text-amber-800">
-                Khusus {prodiName(field.prodiId)}
-              </span>
-            )}
-          </div>
-          <span className="mt-0.5 block text-[10px] font-bold text-rose-500">
-            {field.required ? 'Wajib' : 'Opsional'}
-          </span>
-        </div>
-      </div>
-      <button
-        onClick={() => {
-          setActiveReviewField({ ...field })
-          setReviewTab('Lihat')
-        }}
-        className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-600 transition"
+  const renderFieldRow = (field, idx, list, padded) => {
+    const statusBadges = getFieldStatusBadges(field, displayProdiList)
+
+    return (
+      <div
+        key={field.id}
+        className={`flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/50 p-3.5 hover:border-slate-200 transition ${
+          field.visible ? '' : 'opacity-60'
+        }`}
       >
-        <Eye size={16} />
-      </button>
-    </div>
-  )
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-col text-slate-300">
+            <button
+              type="button"
+              disabled={idx === 0 || saving}
+              onClick={() => handleMove(field, -1)}
+              className="hover:text-slate-600 disabled:opacity-30"
+            >
+              <ChevronUp size={14} />
+            </button>
+            <button
+              type="button"
+              disabled={idx === list.length - 1 || saving}
+              onClick={() => handleMove(field, 1)}
+              className="hover:text-slate-600 disabled:opacity-30"
+            >
+              <ChevronDown size={14} />
+            </button>
+          </div>
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-600">
+            {padded ? String(idx + 1).padStart(2, '0') : idx + 1}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-800">{field.name}</span>
+              <span className="rounded bg-slate-200/70 px-2 py-0.5 text-[10px] text-slate-600 font-medium">
+                {typeLabel(field.type)}
+              </span>
+              {field.prodiId && (
+                <span className="rounded bg-amber-100/80 px-2 py-0.5 text-[9px] font-bold text-amber-800">
+                  Khusus {prodiName(field.prodiId)}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {statusBadges.map((b, i) => {
+                if (b.variant === 'amber') {
+                  return (
+                    <span
+                      key={i}
+                      className="rounded-md bg-amber-100/80 px-2 py-0.5 text-[10px] font-bold text-amber-800"
+                    >
+                      {b.label}
+                    </span>
+                  )
+                }
+                if (b.variant === 'slate') {
+                  return (
+                    <span
+                      key={i}
+                      className="rounded-md bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+                    >
+                      {b.label}
+                    </span>
+                  )
+                }
+                return (
+                  <span key={i} className="text-[10px] font-bold text-rose-500">
+                    {b.label}
+                  </span>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={() => {
+            setActiveReviewField({ ...field })
+            setReviewTab('Lihat')
+          }}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-600 transition"
+        >
+          <Eye size={16} />
+        </button>
+      </div>
+    )
+  }
 
   const prodiSelectEl = (value, onChange) => (
     <div className="relative">
@@ -542,7 +823,7 @@ export default function SuperAdminFormManagement() {
         className="w-full appearance-none rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500 bg-white pr-8"
       >
         <option value="">Semua program studi</option>
-        {prodiList.map((p) => (
+        {displayProdiList.map((p) => (
           <option key={p.id} value={p.id}>
             {p.nama}
           </option>
@@ -587,7 +868,7 @@ export default function SuperAdminFormManagement() {
             <div>
               <h2 className="text-lg font-bold text-slate-900">{selectedForm?.nama_form || 'Form Pengajuan Yudisium'}</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {fields.length} field aktif ({identityFields.length} identitas, {documentFields.length} dokumen) — perubahan berlaku untuk pengajuan baru
+                {fields.length} field aktif ({identityFields.length} identitas, {documentFields.length} dokumen) · perubahan berlaku untuk pengajuan baru
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
@@ -760,23 +1041,91 @@ export default function SuperAdminFormManagement() {
               </div>
 
               {/* ATURAN KONDISIONAL SESUAI DESIGN */}
-              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                  <Info size={14} className="text-amber-700" />
-                  <span>Aturan Kondisional</span>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <Info size={14} className="text-amber-700 shrink-0" />
+                    <span>Aturan Kondisional</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewFieldData({
+                        ...newFieldData,
+                        conditionalRules: buildGeneralProdiRules(prodiList)
+                      })
+                    }
+                    className="text-[11px] font-bold text-[#0B3A68] hover:underline"
+                  >
+                    Terapkan ke 4 Prodi
+                  </button>
                 </div>
-                <p className="text-[11px] text-slate-600">
-                  Belum ada aturan kondisional. Field ini akan memakai nilai "Wajib Diisi (Default)" di atas untuk semua mahasiswa.
-                </p>
+
+                {newFieldData.conditionalRules.length === 0 ? (
+                  <p className="text-[11px] text-slate-600">
+                    Belum ada aturan kondisional. Field ini akan memakai nilai "Wajib Diisi (Default)" di atas untuk semua mahasiswa.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {newFieldData.conditionalRules.map((rule, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-lg border border-amber-100 bg-white p-2 text-xs"
+                      >
+                        <span className="shrink-0 text-[11px] text-slate-500">Prodi</span>
+                        <select
+                          value={rule.prodiId ?? ''}
+                          onChange={(e) => {
+                            const next = [...newFieldData.conditionalRules]
+                            next[idx] = { ...next[idx], prodiId: e.target.value }
+                            setNewFieldData({ ...newFieldData, conditionalRules: next })
+                          }}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-500"
+                        >
+                          <option value="">Pilih Program Studi</option>
+                          {displayProdiList.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.nama}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={rule.action || 'Wajib'}
+                          onChange={(e) => {
+                            const next = [...newFieldData.conditionalRules]
+                            next[idx] = { ...next[idx], action: e.target.value }
+                            setNewFieldData({ ...newFieldData, conditionalRules: next })
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
+                        >
+                          <option value="Wajib">Wajib</option>
+                          <option value="Opsional">Opsional</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = newFieldData.conditionalRules.filter((_, i) => i !== idx)
+                            setNewFieldData({ ...newFieldData, conditionalRules: next })
+                          }}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          aria-label="Hapus aturan"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() =>
                     setNewFieldData({
                       ...newFieldData,
-                      conditionalRules: [...newFieldData.conditionalRules, { prodi: '', action: 'Wajib' }]
+                      conditionalRules: [...newFieldData.conditionalRules, { prodiId: '', action: 'Wajib' }]
                     })
                   }
-                  className="mt-1 text-xs font-bold text-[#0B3A68] hover:underline"
+                  className="mt-1 inline-block text-xs font-bold text-[#0B3A68] hover:underline"
                 >
                   + Tambah Aturan Kondisional
                 </button>
