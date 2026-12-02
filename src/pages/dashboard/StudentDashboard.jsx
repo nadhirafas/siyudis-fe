@@ -4,10 +4,8 @@ import {
   Home,
   FileText,
   ShieldCheck,
+  ShieldAlert,
   BookOpen,
-  UserRound,
-  LogOut,
-  ChevronDown,
   Clock3,
   FilePlus2,
   Check,
@@ -19,13 +17,19 @@ import {
   X,
   Lock,
   AlertCircle,
+  AlertTriangle,
+  Ban,
   Loader2,
 } from 'lucide-react'
 
-import { logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
+import { formatDate } from '../../services/normalize'
 import { getActiveForm, getMyPengajuan } from '../../services/mahasiswaApi'
-import { findEventObject, normalizeMyPengajuan } from '../../services/mahasiswaStatus'
+import {
+  findEventObject,
+  getSuspensionInfo,
+  normalizeMyPengajuan,
+} from '../../services/mahasiswaStatus'
 import useCurrentUser from '../../hooks/useCurrentUser'
 import ugmLogo from '../../assets/ugm-logo.png'
 
@@ -35,26 +39,64 @@ import ugmLogo from '../../assets/ugm-logo.png'
 
 const DEFAULT_STATUS = {
   registrationOpen: false,
+  isSuspended: false,
+  suspensionEndDate: null,
+  suspensionDurationLabel: '',
+  suspensionPeriodName: '',
+  suspensionReason: '',
+  suspendedAtStep: 6,
+  isPostSuspensionReady: false,
+  isReturned: false,
+  revisionNote: '',
   periode: null,
   tahap1: { status: 'not_started', submittedAt: null, completedAt: null },
   tahap2: { status: 'waiting', completedAt: null },
   tahap3: { status: 'waiting', draftBAAvailable: false, studentConfirmed: false, completedAt: null },
   tahap4: { status: 'waiting', completedAt: null },
   tahap5: { status: 'waiting', completedAt: null },
-  tahap6: { status: 'waiting', completedAt: null },
+  tahap6: { status: 'waiting', completedAt: null, suspendedAt: null },
   tahap7: { status: 'waiting', issuedAt: null },
+}
+
+// =============================================================
+// HELPER PARSING TANGGAL PERIODE
+// =============================================================
+
+function parseStartDateMs(value) {
+  if (!value) return null
+  const str = String(value).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return new Date(`${str}T00:00:00`).getTime()
+  }
+  const ms = new Date(str).getTime()
+  return Number.isNaN(ms) ? null : ms
+}
+
+function parseEndDateMs(value) {
+  if (!value) return null
+  const str = String(value).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return new Date(`${str}T23:59:59`).getTime()
+  }
+  const ms = new Date(str).getTime()
+  return Number.isNaN(ms) ? null : ms
 }
 
 // =============================================================
 // MAPPING DATA REAL DARI BACKEND KE 7 TAHAP
 // =============================================================
 
-function mapBackendToStatus(activeEvent, submission) {
-  // Pendaftaran dibuka bila periode aktif DAN hari ini berada di antara tgl_buka dan tgl_tutup
+function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
+  const submission = normalizedPengajuan?.raw ?? normalizedPengajuan ?? null
+
   const nowMs = Date.now()
+  const startMs = parseStartDateMs(activeEvent?.tgl_buka)
+  const endMs = parseEndDateMs(activeEvent?.tgl_tutup)
+
   const inWindow =
-    (!activeEvent?.tgl_buka || new Date(activeEvent.tgl_buka).getTime() <= nowMs) &&
-    (!activeEvent?.tgl_tutup || new Date(activeEvent.tgl_tutup).getTime() >= nowMs)
+    (startMs === null || startMs <= nowMs) &&
+    (endMs === null || endMs >= nowMs)
+
   const isEventOpen = Boolean(
     activeEvent &&
       inWindow &&
@@ -75,18 +117,44 @@ function mapBackendToStatus(activeEvent, submission) {
       }
     : null
 
+  const st = String(submission?.status || '').toLowerCase()
+  const suspension = getSuspensionInfo(user, normalizedPengajuan)
+
+  const isSuspended = suspension.isSuspended
+  const suspensionEndDate = suspension.endDate
+  const suspensionDurationLabel = suspension.durasi || ''
+  const suspensionReason = suspension.alasan || ''
+
+  const isPostSuspensionReady = Boolean(
+    !isSuspended &&
+      (submission?.is_post_suspension === true ||
+        submission?.ex_suspended === true ||
+        st === 'ready_resubmit')
+  )
+
   if (!submission) {
     return {
       ...DEFAULT_STATUS,
       registrationOpen: isEventOpen,
+      isSuspended,
+      suspensionEndDate,
+      suspensionDurationLabel,
+      suspensionPeriodName: suspension.periode || periode?.nama || '',
+      suspensionReason,
       periode,
     }
   }
 
-  const st = String(submission.status || '').toLowerCase()
   const baStatus = String(
     submission.berita_acara?.status || submission.berita_acara_status || ''
   ).toLowerCase()
+
+  const isReturned = ['dikembalikan', 'ditolak', 'revision_required', 'returned'].includes(st)
+  const revisionNote =
+    submission.catatan_revisi_internal ||
+    submission.catatan_koreksi_mahasiswa ||
+    submission.revision_note ||
+    ''
 
   const submittedAt = submission.submitted_at || submission.created_at || null
   const verifiedAt = submission.verified_at || null
@@ -94,60 +162,100 @@ function mapBackendToStatus(activeEvent, submission) {
   const kaprodiAt = submission.kaprodi_approved_at || null
   const manitAt = submission.manit_signed_at || null
   const kadepAt = submission.kadep_signed_at || null
+  const suspendedAt = submission.suspended_at || submission.updated_at || kadepAt || manitAt || null
   const issuedAt = submission.berita_acara?.issued_at || kadepAt || null
 
   const t1Done = st !== '' && st !== 'draft' && st !== 'not_started'
-  const t2Done = [
-    'verified_akademik',
-    'waiting_student_confirmation',
-    'student_revision_requested',
-    'confirmed_by_student',
-    'final_checked_akademik',
-    'submitted_to_kaprodi',
-    'approved_kaprodi',
-    'signed_manit',
-    'signed_kadep',
-    'completed',
-  ].includes(st)
+  const t2Done =
+    !isReturned &&
+    (Boolean(verifiedAt) ||
+      [
+        'verified_akademik',
+        'waiting_student_confirmation',
+        'student_revision_requested',
+        'confirmed_by_student',
+        'final_checked_akademik',
+        'submitted_to_kaprodi',
+        'approved_kaprodi',
+        'signed_manit',
+        'signed_kadep',
+        'completed',
+      ].includes(st))
 
-  const draftAvailable = [
-    'waiting_student_confirmation',
-    'student_revision_requested',
-    'confirmed_by_student',
-    'final_checked_akademik',
-    'submitted_to_kaprodi',
-    'approved_kaprodi',
-    'signed_manit',
-    'signed_kadep',
-    'completed',
-  ].includes(st)
+  const draftAvailable =
+    !isReturned &&
+    (Boolean(confirmedAt) ||
+      [
+        'waiting_student_confirmation',
+        'student_revision_requested',
+        'confirmed_by_student',
+        'final_checked_akademik',
+        'submitted_to_kaprodi',
+        'approved_kaprodi',
+        'signed_manit',
+        'signed_kadep',
+        'completed',
+      ].includes(st))
 
-  const studentConfirmed = [
-    'confirmed_by_student',
-    'final_checked_akademik',
-    'submitted_to_kaprodi',
-    'approved_kaprodi',
-    'signed_manit',
-    'signed_kadep',
-    'completed',
-  ].includes(st)
+  const studentConfirmed =
+    !isReturned &&
+    (Boolean(confirmedAt) ||
+      [
+        'confirmed_by_student',
+        'final_checked_akademik',
+        'submitted_to_kaprodi',
+        'approved_kaprodi',
+        'signed_manit',
+        'signed_kadep',
+        'completed',
+      ].includes(st))
 
   const kaprodiDone =
-    ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'completed'].includes(st) ||
-    ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'published', 'completed'].includes(baStatus)
+    !isReturned &&
+    (Boolean(kaprodiAt) ||
+      ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'completed'].includes(st) ||
+      ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'published', 'completed'].includes(baStatus))
 
   const manitDone =
-    ['signed_manit', 'signed_kadep', 'completed'].includes(st) ||
-    ['signed_manit', 'signed_kadep', 'published', 'completed'].includes(baStatus)
+    !isReturned &&
+    (Boolean(manitAt) ||
+      ['signed_manit', 'signed_kadep', 'completed'].includes(st) ||
+      ['signed_manit', 'signed_kadep', 'published', 'completed'].includes(baStatus))
 
   const kadepDone =
-    ['signed_kadep', 'completed'].includes(st) ||
-    ['signed_kadep', 'published', 'completed'].includes(baStatus)
+    !isReturned &&
+    !isSuspended &&
+    (['signed_kadep', 'completed'].includes(st) ||
+      ['signed_kadep', 'published', 'completed'].includes(baStatus))
 
-  const finalDone = st === 'completed' || ['published', 'completed', 'signed_kadep'].includes(baStatus)
+  const finalDone =
+    !isReturned &&
+    !isSuspended &&
+    (st === 'completed' || ['published', 'completed', 'signed_kadep'].includes(baStatus))
+
+  const suspendedAtStep = !t1Done
+    ? 0
+    : !t2Done
+      ? 2
+      : !studentConfirmed
+        ? 3
+        : !kaprodiDone
+          ? 4
+          : !manitDone
+            ? 5
+            : 6
 
   return {
     registrationOpen: isEventOpen,
+    isSuspended,
+    suspensionEndDate,
+    suspensionDurationLabel,
+    suspensionPeriodName: suspension.periode || submission?.event?.nama_event || periode?.nama || '',
+    suspensionReason,
+    suspendedAtStep,
+    isPostSuspensionReady,
+    isReturned,
+    revisionNote,
     periode,
     tahap1: {
       status: t1Done ? 'completed' : 'not_started',
@@ -174,8 +282,15 @@ function mapBackendToStatus(activeEvent, submission) {
       completedAt: manitAt,
     },
     tahap6: {
-      status: kadepDone ? 'completed' : manitDone ? 'processing' : 'waiting',
+      status: isSuspended && suspendedAtStep === 6
+        ? 'suspended'
+        : kadepDone
+          ? 'completed'
+          : manitDone
+            ? 'processing'
+            : 'waiting',
       completedAt: kadepAt,
+      suspendedAt,
     },
     tahap7: {
       status: finalDone ? 'completed' : kadepDone ? 'processing' : 'waiting',
@@ -203,14 +318,11 @@ function StudentDashboard() {
   const navigate = useNavigate()
   const user = useCurrentUser()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [yudisiumStatus, setYudisiumStatus] = useState(DEFAULT_STATUS)
 
-  // Periode aktif: GET /pengajuan/active-form (endpoint mahasiswa)
-  // Pengajuan sendiri: GET /pengajuan/me (404 = belum pernah mengajukan)
   const fetchDashboardData = useCallback(
     () =>
       Promise.allSettled([getActiveForm(), getMyPengajuan()])
@@ -219,16 +331,16 @@ function StudentDashboard() {
 
           const activeEvent =
             formRes.status === 'fulfilled' && formRes.value ? findEventObject(formRes.value) : null
-          const submission = normalizeMyPengajuan(pengajuanRes.value)?.raw ?? null
+          const normalizedSubmission = normalizeMyPengajuan(pengajuanRes.value)
 
-          const mapped = mapBackendToStatus(activeEvent, submission)
+          const mapped = mapBackendToStatus(activeEvent, normalizedSubmission, user)
           setYudisiumStatus(mapped)
           sessionStorage.setItem('siyudis_yudisium_status', JSON.stringify(mapped))
           setLoadError('')
         })
         .catch((err) => setLoadError(errorMessage(err, 'Gagal memuat status yudisium dari server')))
         .finally(() => setLoading(false)),
-    []
+    [user]
   )
 
   useEffect(() => {
@@ -240,63 +352,57 @@ function StudentDashboard() {
     }
   }, [fetchDashboardData])
 
-  const handleLogout = async () => {
-    await logout()
-    sessionStorage.removeItem('siyudis_yudisium_status')
-    setProfileOpen(false)
-    navigate('/')
-  }
-
   const displayName = user?.nama || 'Mahasiswa'
   const currentStep = getCurrentStep(yudisiumStatus)
   const hasSubmitted = yudisiumStatus.tahap1.status !== 'not_started'
   const isRegistrationOpen = Boolean(yudisiumStatus.registrationOpen)
-  const finalBAAvailable = yudisiumStatus.tahap7.status === 'completed'
+  const isSuspended = Boolean(yudisiumStatus.isSuspended)
+  const finalBAAvailable = yudisiumStatus.tahap7.status === 'completed' && !isSuspended
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
       {/* MOBILE OVERLAY */}
       {sidebarOpen && (
         <div
+          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden transition-opacity"
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
         />
       )}
 
       {/* SIDEBAR RESPONSIVE */}
       <aside
-        className={`fixed left-0 top-0 z-50 h-screen w-[272px] bg-[#063E73] text-white transition-transform duration-300 lg:z-30 lg:translate-x-0 ${
+        className={`fixed left-0 top-0 z-50 h-screen w-[272px] bg-[#063E73] text-white transition-transform duration-300 ease-in-out lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="px-5 pt-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center">
-                <img src={ugmLogo} alt="Logo UGM" className="h-11 w-11 object-contain" />
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-[16px] font-bold tracking-wide">SIYUDIS</h1>
-                <p className="mt-0.5 truncate text-[9px] text-white/75">
-                  Departemen Teknik Elektro dan Informatika
-                </p>
-              </div>
-            </div>
+        {sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="absolute -right-12 top-5 flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md hover:bg-white/30 transition lg:hidden shadow-lg border border-white/20"
+            aria-label="Tutup Menu"
+          >
+            <X size={20} />
+          </button>
+        )}
 
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 lg:hidden"
-              aria-label="Tutup menu"
-            >
-              <X size={18} />
-            </button>
+        <div className="px-5 pt-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+              <img src={ugmLogo} alt="Logo UGM" className="h-12 w-12 object-contain" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[16px] font-bold tracking-wide">SIYUDIS</h1>
+              <p className="mt-0.5 whitespace-nowrap text-[9px] text-white/75">
+                Departemen Teknik Elektro dan Informatika
+              </p>
+            </div>
           </div>
 
-          <div className="mt-6 h-px bg-white/30" />
+          <div className="mt-7 h-px bg-white/30" />
         </div>
 
-        <nav className="mt-7 px-4 space-y-2">
+        <nav className="mt-8 space-y-2 px-4">
           <button
             type="button"
             onClick={() => {
@@ -372,90 +478,25 @@ function StudentDashboard() {
           </div>
 
           {/* PROFILE */}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setProfileOpen((current) => !current)}
-              className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-gray-50"
-            >
-              <ProfileAvatar photo={user?.avatar} name={displayName} />
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            className="flex shrink-0 items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-gray-50"
+          >
+            <ProfileAvatar photo={user?.avatar} email={user?.email} name={displayName} />
 
-              <span className="hidden md:inline max-w-[230px] truncate text-[14px] font-bold text-[#111111]">
-                {displayName}
-              </span>
-
-              <ChevronDown
-                size={16}
-                strokeWidth={2}
-                className={`hidden md:block transition-transform ${profileOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            {/* PROFILE DROPDOWN */}
-            {profileOpen && (
-              <div className="absolute right-0 top-[56px] sm:top-[64px] z-50 w-[290px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
-                {(user?.email || user?.email_ugm) && (
-                  <div className="border-b border-[#EDF0F4] px-5 py-2.5 text-center">
-                    <p className="truncate text-[11px] font-medium text-[#687588]">
-                      {user?.email || user?.email_ugm}
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex flex-col items-center px-5 pt-5 pb-5">
-                  <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
-                  <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
-                    {displayName}
-                  </p>
-                </div>
-
-                <div className="h-px bg-[#EDF0F4]" />
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false)
-                    navigate('/profile')
-                  }}
-                  className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF5FF]">
-                    <UserRound size={20} strokeWidth={1.8} className="text-[#06447B]" />
-                  </div>
-                  <div>
-                    <p className="text-[13px] font-bold text-[#172033]">Profil Saya</p>
-                    <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
-                  </div>
-                </button>
-
-                <div className="mx-5 h-px bg-[#EDF0F4]" />
-
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-red-50"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFE5E5]">
-                    <LogOut size={20} strokeWidth={2} className="text-[#EF4444]" />
-                  </div>
-                  <div>
-                    <p className="text-[13px] font-bold text-red-500">Keluar / Logout</p>
-                    <p className="mt-0.5 text-[11px] text-red-400">
-                      Akhiri sesi akun di perangkat ini
-                    </p>
-                  </div>
-                </button>
-              </div>
-            )}
-          </div>
+            <span className="hidden md:inline max-w-[230px] truncate text-[14px] font-bold text-[#111111]">
+              {displayName}
+            </span>
+          </button>
         </header>
 
         {/* CONTENT */}
         <main className="px-4 sm:px-7 py-6 sm:py-7">
           {/* WELCOME BANNER */}
           <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#174A7C] to-[#3B6498] px-6 sm:px-10 py-6 sm:py-9 text-white shadow-sm">
-            <div className="absolute -right-8 -top-14 h-32 w-32 rounded-full bg-white/5" />
-            <div className="absolute -right-16 top-5 h-32 w-32 rounded-full bg-white/5" />
+            <div className="pointer-events-none absolute right-20 -top-12 h-40 w-40 rounded-full bg-white/[0.06]" />
+            <div className="pointer-events-none absolute -right-2 -bottom-10 h-44 w-44 rounded-full bg-white/[0.06]" />
 
             <div className="relative z-10">
               <h1 className="text-[22px] sm:text-[28px] lg:text-[30px] font-bold leading-tight">
@@ -478,6 +519,19 @@ function StudentDashboard() {
               <Loader2 size={16} className="animate-spin" />
               Memuat informasi yudisium...
             </div>
+          ) : isSuspended && !hasSubmitted ? (
+            /* S1: SKORSING AKTIF — BELUM MENGAJUKAN ULANG DI PERIODE BARU */
+            <>
+              <SuspendedEmptyDashboardView status={yudisiumStatus} />
+              <QuickAccess
+                navigate={navigate}
+                status={yudisiumStatus}
+                hasSubmitted={false}
+                isRegistrationOpen={isRegistrationOpen}
+                isSuspended={true}
+                finalBAAvailable={false}
+              />
+            </>
           ) : (
             <>
               {/* PERIODE BANNER */}
@@ -491,10 +545,13 @@ function StudentDashboard() {
 
               {/* BELUM MENGAJUKAN */}
               {!hasSubmitted && (
-                <InitialDashboard isRegistrationOpen={isRegistrationOpen} navigate={navigate} />
+                <InitialDashboard
+                  isRegistrationOpen={isRegistrationOpen}
+                  navigate={navigate}
+                />
               )}
 
-              {/* SUDAH MENGAJUKAN */}
+              {/* SUDAH MENGAJUKAN (TERMASUK S2: DIBATALKAN SAAT SKORSING) */}
               {hasSubmitted && (
                 <>
                   <ProgressTracker
@@ -502,6 +559,8 @@ function StudentDashboard() {
                     currentStep={currentStep}
                     navigate={navigate}
                     finalBAAvailable={finalBAAvailable}
+                    isRegistrationOpen={isRegistrationOpen}
+                    isSuspended={isSuspended}
                   />
 
                   <section className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -511,13 +570,7 @@ function StudentDashboard() {
                       heading={getApplicationHeading(yudisiumStatus)}
                       badge={getApplicationBadge(yudisiumStatus)}
                       badgeType={getApplicationBadgeType(yudisiumStatus)}
-                      description={
-                        yudisiumStatus.tahap1.submittedAt
-                          ? `Diajukan pada ${formatDate(yudisiumStatus.tahap1.submittedAt)} • ${
-                              finalBAAvailable ? 'Yudisium Selesai' : 'Sedang Diproses'
-                            }`
-                          : 'Pengajuan sedang diproses'
-                      }
+                      description={getApplicationDescription(yudisiumStatus, finalBAAvailable)}
                     />
 
                     <StatusCard
@@ -538,6 +591,7 @@ function StudentDashboard() {
                 status={yudisiumStatus}
                 hasSubmitted={hasSubmitted}
                 isRegistrationOpen={isRegistrationOpen}
+                isSuspended={isSuspended}
                 finalBAAvailable={finalBAAvailable}
               />
             </>
@@ -545,6 +599,97 @@ function StudentDashboard() {
         </main>
       </div>
     </div>
+  )
+}
+
+// =============================================================
+// S1: SUSPENDED EMPTY DASHBOARD VIEW (BELUM AJUKAN ULANG)
+// =============================================================
+
+function SuspendedEmptyDashboardView({ status }) {
+  const endDateFormatted = status.suspensionEndDate ? formatDate(status.suspensionEndDate) : null
+  const periodName = status.suspensionPeriodName || status.periode?.nama || 'Periode yudisium'
+  const durationText = status.suspensionDurationLabel
+    ? `masa skorsing ${status.suspensionDurationLabel}`
+    : 'masa skorsing'
+
+  return (
+    <>
+      <section className="mt-5 flex flex-col justify-between gap-3 rounded-2xl border border-[#DCE3EB] bg-[#F8FAFC] px-5 py-3.5 shadow-[0_2px_8px_rgba(0,0,0,0.02)] sm:flex-row sm:items-center">
+        <div className="flex items-start gap-3 sm:items-center">
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E2E8F0] text-[#475569] sm:mt-0">
+            <Clock3 size={16} />
+          </div>
+
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-bold text-[#151C2D]">
+              Data Yudisium Tetap Tersimpan
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#64748B]">
+              Data dan dokumen lama dapat dilihat.{' '}
+              {endDateFormatted
+                ? `Pengajuan ulang tersedia mulai ${endDateFormatted}.`
+                : 'Pengajuan ulang tersedia setelah masa skorsing berakhir.'}
+            </p>
+          </div>
+        </div>
+
+        <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl bg-[#E2E8F0] px-4 py-2 text-[11px] font-semibold text-[#64748B] sm:self-center">
+          Skorsing Aktif
+          <Ban size={13} />
+        </span>
+      </section>
+
+      <section className="mt-5 rounded-2xl bg-white px-5 sm:px-7 py-9 sm:py-11 text-center shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
+        <div className="relative mx-auto mb-5 flex h-[80px] w-[80px] sm:h-[88px] sm:w-[88px] items-center justify-center rounded-[20px] border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC]">
+          <FilePlus2 size={38} strokeWidth={1.8} className="text-[#64748B]" />
+          <span className="absolute -right-1 -top-2 h-4 w-4 rounded-full bg-[#94A3B8]" />
+        </div>
+
+        <h2 className="text-[20px] sm:text-[28px] font-bold text-[#475569]">
+          Pendaftaran Terkunci Sementara
+        </h2>
+
+        <p className="mx-auto mt-2 max-w-[660px] text-[13px] sm:text-[15px] leading-6 text-[#64748B]">
+          {periodName} sedang dibuka, tetapi Anda masih dalam {durationText}
+          {endDateFormatted ? ` hingga ${endDateFormatted}` : ''}. Akses akan terbuka otomatis
+          setelah masa skorsing berakhir.
+        </p>
+
+        <button
+          type="button"
+          disabled
+          className="mt-6 inline-flex cursor-not-allowed items-center gap-2 rounded-xl bg-[#F1F5F9] px-7 py-3 text-[13px] font-bold text-[#94A3B8]"
+        >
+          Masa Skorsing Aktif
+          <Lock size={14} />
+        </button>
+      </section>
+
+      <section className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <StatusCard
+          title="STATUS PENGAJUAN"
+          icon={<Clock3 size={20} strokeWidth={1.7} />}
+          heading="Hanya Lihat"
+          badge="Hanya Lihat"
+          badgeType="neutral"
+          description={
+            endDateFormatted
+              ? `Akses dibuka kembali mulai ${endDateFormatted}`
+              : 'Akses dibuka kembali setelah masa skorsing selesai'
+          }
+        />
+
+        <StatusCard
+          title="STATUS BERITA ACARA"
+          icon={<FileText size={20} strokeWidth={1.7} />}
+          heading="Belum Tersedia"
+          badge="Belum Ada Draft"
+          badgeType="neutral"
+          description="Data tersimpan selama masa skorsing"
+        />
+      </section>
+    </>
   )
 }
 
@@ -670,16 +815,32 @@ function InitialDashboard({ isRegistrationOpen, navigate }) {
   )
 }
 
-function ProgressTracker({ status, currentStep, navigate, finalBAAvailable }) {
+function ProgressTracker({
+  status,
+  currentStep,
+  navigate,
+  finalBAAvailable,
+  isRegistrationOpen,
+  isSuspended,
+}) {
+  const suspendedStepNum = isSuspended ? (status.suspendedAtStep || currentStep || 6) : null
+
   const steps = [
     { number: 1, title: 'Pengajuan Yudisium', description: 'Unggah berkas persyaratan', date: status.tahap1.completedAt || status.tahap1.submittedAt },
     { number: 2, title: 'Verifikasi Pengajuan Yudisium', description: 'Staf akademik memeriksa berkas', date: status.tahap2.completedAt },
     { number: 3, title: 'Verifikasi Draft Berita Acara', description: 'Anda memeriksa data draft BA', date: status.tahap3.completedAt },
     { number: 4, title: 'Validasi Kaprodi', description: 'Review & persetujuan', date: status.tahap4.completedAt },
     { number: 5, title: 'Pengesahan Manit', description: 'TTE Manit setelah Kaprodi', date: status.tahap5.completedAt },
-    { number: 6, title: 'Pengesahan Kadep', description: 'TTE Kadep setelah Manit', date: status.tahap6.completedAt },
+    {
+      number: 6,
+      title: 'Pengesahan Kadep',
+      description: 'TTE Kadep setelah Manit',
+      date: isSuspended ? status.tahap6.suspendedAt : status.tahap6.completedAt,
+    },
     { number: 7, title: 'Penerbitan Berita Acara Final', description: 'Berita Acara sah TTE siap unduh', date: status.tahap7.issuedAt },
   ]
+
+  const activeLineStep = isSuspended ? suspendedStepNum : currentStep
 
   return (
     <section className="mt-6 rounded-2xl bg-white px-4 sm:px-7 py-6 sm:py-7 shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
@@ -702,28 +863,39 @@ function ProgressTracker({ status, currentStep, navigate, finalBAAvailable }) {
           <div className="absolute left-[7%] right-[7%] top-[20px] h-[4px] rounded-full bg-[#E5E7EB]" />
           <div
             className="absolute left-[7%] top-[20px] h-[4px] rounded-full bg-[#06447B] transition-all duration-500"
-            style={{ width: currentStep <= 1 ? '0%' : `${((currentStep - 1) / 6) * 86}%` }}
+            style={{ width: activeLineStep <= 1 ? '0%' : `${((activeLineStep - 1) / 6) * 86}%` }}
           />
           <div className="relative grid grid-cols-7">
             {steps.map((step) => {
-              const completed = step.number < currentStep || (step.number === 7 && finalBAAvailable)
-              const active = step.number === currentStep && !completed
+              const stepSuspended = isSuspended && step.number === suspendedStepNum
+              const stepDeferred = isSuspended && step.number > suspendedStepNum
+              const completed =
+                !stepSuspended &&
+                !stepDeferred &&
+                (step.number < currentStep || (step.number === 7 && finalBAAvailable))
+              const active = !isSuspended && step.number === currentStep && !completed
 
               return (
                 <div key={step.number} className="flex min-w-0 flex-col items-center text-center">
                   <div
                     className={`relative z-10 flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full ${
-                      step.number === 7 && finalBAAvailable
-                        ? 'bg-[#FDBF32] text-[#765400] ring-4 ring-[#FEF3C7]'
-                        : completed
-                          ? 'bg-[#06447B] text-white'
-                          : active
-                            ? 'border-[3.5px] border-[#06447B] bg-white text-[#06447B] ring-4 ring-[#DCEBFA]'
-                            : 'bg-[#E5E7EB] text-[#566273]'
+                      stepSuspended
+                        ? 'border-[1.5px] border-[#C93B2B] bg-[#FDF2F2] text-[#C93B2B]'
+                        : step.number === 7 && finalBAAvailable
+                          ? 'bg-[#FDBF32] text-[#765400] ring-4 ring-[#FEF3C7]'
+                          : completed
+                            ? 'bg-[#06447B] text-white'
+                            : active
+                              ? status.isReturned
+                                ? 'border-[3.5px] border-amber-500 bg-white text-amber-600 ring-4 ring-amber-100'
+                                : 'border-[3.5px] border-[#06447B] bg-white text-[#06447B] ring-4 ring-[#DCEBFA]'
+                              : 'bg-[#E5E7EB] text-[#566273]'
                     }`}
                   >
-                    {step.number === 7 && finalBAAvailable ? (
-                      <span className="text-[18px]">★</span>
+                    {stepSuspended ? (
+                      <Ban size={17} strokeWidth={2.2} />
+                    ) : step.number === 7 && finalBAAvailable ? (
+                      <span className="h-3 w-3 rounded-full bg-[#765400]" />
                     ) : completed ? (
                       <Check size={17} strokeWidth={2.4} />
                     ) : (
@@ -731,13 +903,29 @@ function ProgressTracker({ status, currentStep, navigate, finalBAAvailable }) {
                     )}
                   </div>
 
-                  <p className={`mt-3 min-h-[30px] w-full max-w-[115px] px-1 text-[10.5px] font-bold leading-[14px] ${completed || active ? 'text-[#0B3158]' : 'text-[#4F5C6D]'}`}>
+                  <p
+                    className={`mt-3 min-h-[30px] w-full max-w-[115px] px-1 text-[10.5px] font-bold leading-[14px] ${
+                      stepSuspended
+                        ? 'text-[#C93B2B]'
+                        : completed || active
+                          ? 'text-[#0B3158]'
+                          : 'text-[#4F5C6D]'
+                    }`}
+                  >
                     {step.title}
                   </p>
                   <p className="mt-1 min-h-[26px] w-full max-w-[115px] px-1 text-[9.5px] leading-[13px] text-[#8B95A3]">
                     {step.description}
                   </p>
-                  <StepStatus step={step} completed={completed} active={active} finalBAAvailable={finalBAAvailable} />
+                  <StepStatus
+                    step={step}
+                    completed={completed}
+                    active={active}
+                    stepSuspended={stepSuspended}
+                    stepDeferred={stepDeferred}
+                    finalBAAvailable={finalBAAvailable}
+                    isReturned={status.isReturned}
+                  />
                 </div>
               )
             })}
@@ -745,12 +933,38 @@ function ProgressTracker({ status, currentStep, navigate, finalBAAvailable }) {
         </div>
       </div>
 
-      <ProgressDetail status={status} currentStep={currentStep} navigate={navigate} finalBAAvailable={finalBAAvailable} />
+      <ProgressDetail
+        status={status}
+        currentStep={currentStep}
+        navigate={navigate}
+        finalBAAvailable={finalBAAvailable}
+        isRegistrationOpen={isRegistrationOpen}
+        isSuspended={isSuspended}
+      />
     </section>
   )
 }
 
-function StepStatus({ step, completed, active, finalBAAvailable }) {
+function StepStatus({
+  step,
+  completed,
+  active,
+  stepSuspended,
+  stepDeferred,
+  finalBAAvailable,
+  isReturned,
+}) {
+  if (stepSuspended) {
+    return (
+      <div className="mt-1.5 text-center">
+        <p className="text-[9.5px] font-bold text-[#C93B2B]">⊘ Ditangguhkan</p>
+        {step.date && <p className="text-[9px] text-[#C93B2B]">{formatShortDate(step.date)}</p>}
+      </div>
+    )
+  }
+  if (stepDeferred) {
+    return <p className="mt-1.5 text-[9.5px] text-[#A3ACB8]">Ditunda</p>
+  }
   if (step.number === 7 && finalBAAvailable) {
     return (
       <div className="mt-1.5 text-center">
@@ -768,12 +982,98 @@ function StepStatus({ step, completed, active, finalBAAvailable }) {
     )
   }
   if (active) {
+    if (isReturned) {
+      return (
+        <span className="mt-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-[9px] font-bold text-amber-800">
+          Perlu Revisi
+        </span>
+      )
+    }
     return <span className="mt-1.5 rounded-full bg-[#FFF0C2] px-2.5 py-0.5 text-[9px] font-bold text-[#C46A00]">Proses Aktif</span>
   }
   return <p className="mt-1.5 text-[9.5px] text-[#A3ACB8]">Menunggu</p>
 }
 
-function ProgressDetail({ status, currentStep, navigate, finalBAAvailable }) {
+function ProgressDetail({
+  status,
+  currentStep,
+  navigate,
+  finalBAAvailable,
+  isRegistrationOpen,
+  isSuspended,
+}) {
+  if (isSuspended) {
+    const periodName = status.suspensionPeriodName || status.periode?.nama || 'Yudisium Periode ini'
+    const durationText = status.suspensionDurationLabel
+      ? `selama ${status.suspensionDurationLabel}`
+      : ''
+    const endDateFormatted = status.suspensionEndDate ? formatDate(status.suspensionEndDate) : null
+
+    return (
+      <div className="mt-7 rounded-xl bg-[#FDF2F2] px-5 py-4">
+        <div className="flex items-start gap-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#C53929] text-white">
+            <ShieldAlert size={19} strokeWidth={2.1} />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-[13.5px] font-bold text-[#B42318]">
+              Pengajuan Yudisium Anda Dibatalkan Sementara (Masa Skorsing)
+            </h3>
+            <p className="mt-1 max-w-[820px] text-[11.5px] leading-5 text-[#912018]">
+              Berdasarkan hasil evaluasi Berita Acara oleh pimpinan departemen, Anda tidak dapat
+              diikutsertakan pada {periodName} karena sedang menjalani masa skorsing {durationText}.
+              {endDateFormatted
+                ? ` Anda dapat mendaftar kembali pada periode yudisium mulai tanggal ${endDateFormatted}.`
+                : ' Anda dapat mendaftar kembali pada periode yudisium setelah masa skorsing berakhir.'}
+              {status.suspensionReason && (
+                <>
+                  <br />
+                  Keterangan: {status.suspensionReason}
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (status.isReturned) {
+    return (
+      <div className="mt-7 flex flex-col justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50/80 px-5 py-4 sm:flex-row sm:items-center">
+        <div className="flex items-start gap-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+            <AlertTriangle size={19} />
+          </div>
+          <div>
+            <h3 className="text-[13px] font-bold text-amber-950">
+              Pengajuan Dikembalikan oleh Staf Akademik untuk Diperbaiki
+            </h3>
+            <p className="mt-1 max-w-[720px] text-[11.5px] leading-5 text-amber-900">
+              {status.revisionNote
+                ? `Catatan Revisi: "${status.revisionNote}"`
+                : 'Terdapat berkas atau data pengajuan yang perlu diperbaiki sebelum dilanjutkan ke tahap Berita Acara.'}
+            </p>
+          </div>
+        </div>
+
+        {isRegistrationOpen ? (
+          <button
+            type="button"
+            onClick={() => navigate('/pengajuan-yudisium/edit')}
+            className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12px] font-bold text-white transition hover:bg-[#063B69]"
+          >
+            <Pencil size={14} /> Perbaiki Pengajuan
+          </button>
+        ) : (
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-4 py-2.5 text-[11px] font-semibold text-amber-900">
+            Periode Ditutup <Lock size={12} />
+          </span>
+        )}
+      </div>
+    )
+  }
+
   if (finalBAAvailable) {
     return (
       <div className="mt-7 space-y-4">
@@ -816,8 +1116,16 @@ function ProgressDetail({ status, currentStep, navigate, finalBAAvailable }) {
               <Pencil size={18} strokeWidth={2} className="text-[#FFD32A]" />
             </div>
             <div>
-              <h3 className="text-[13px] font-bold text-[#172033]">Draf Berita Acara Kelulusan Siap Dikonfirmasi Mahasiswa</h3>
-              <p className="mt-1 max-w-[720px] text-[11px] leading-5 text-[#687588]">Staf akademik telah menginput data kelulusan. Periksa data dengan teliti sebelum memberikan konfirmasi.</p>
+              <h3 className="text-[13px] font-bold text-[#172033]">
+                {status.tahap3.needsRevision
+                  ? 'Permintaan Koreksi Draft BA Sedang Diproses Staf Akademik'
+                  : 'Draf Berita Acara Kelulusan Siap Dikonfirmasi Mahasiswa'}
+              </h3>
+              <p className="mt-1 max-w-[720px] text-[11px] leading-5 text-[#687588]">
+                {status.tahap3.needsRevision
+                  ? 'Anda telah mengirimkan catatan koreksi data. Anda tetap dapat meninjau halaman Berita Acara sambil menunggu pembaruan dari staf akademik.'
+                  : 'Staf akademik telah menginput data kelulusan. Periksa data dengan teliti sebelum memberikan konfirmasi.'}
+              </p>
             </div>
           </div>
           <button
@@ -899,6 +1207,7 @@ function StatusCard({ title, icon, heading, badge, badgeType = 'neutral', descri
     info: { wrapper: 'bg-[#E8F1FF] text-[#2457A6]', dot: 'bg-[#2563EB]' },
     neutral: { wrapper: 'bg-[#F1F5F9] text-[#5D6C7F]', dot: 'bg-[#9BAFC4]' },
     warning: { wrapper: 'bg-[#FFF4E5] text-[#C46A00]', dot: 'bg-[#F59E0B]' },
+    danger: { wrapper: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
   }
   const style = badgeStyles[badgeType] || badgeStyles.neutral
 
@@ -919,8 +1228,11 @@ function StatusCard({ title, icon, heading, badge, badgeType = 'neutral', descri
   )
 }
 
-function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, finalBAAvailable }) {
-  const draftAvailable = status.tahap3.draftBAAvailable
+function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSuspended, finalBAAvailable }) {
+  const draftAvailable = status.tahap3.draftBAAvailable && !isSuspended
+  const suspendedSubmitted = isSuspended && hasSubmitted
+  const suspendedEmpty = isSuspended && !hasSubmitted
+  const isNeutralBA = suspendedEmpty || (!suspendedSubmitted && !finalBAAvailable && !draftAvailable)
 
   return (
     <section className="mt-7">
@@ -939,22 +1251,70 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, final
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF5FF]">
               <FileText size={22} strokeWidth={1.8} className="text-[#06447B]" />
             </div>
-            <span className={`rounded-full border px-3 py-1 text-[10px] font-semibold ${hasSubmitted ? 'border-[#A9E7CF] bg-[#ECFBF4] text-[#047857]' : isRegistrationOpen ? 'border-[#A9D5FF] bg-[#F0F7FF] text-[#07518D]' : 'border-[#DCE3EB] bg-[#F1F5F9] text-[#7A8493]'}`}>
-              {hasSubmitted ? 'Sudah Mengajukan' : isRegistrationOpen ? 'Formulir Terbuka' : 'Pendaftaran Ditutup'}
+            <span
+              className={`rounded-full border px-3.5 py-1 text-[10.5px] font-semibold ${
+                suspendedSubmitted
+                  ? 'border-rose-200 bg-rose-50 text-rose-600'
+                  : suspendedEmpty
+                    ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : status.isReturned
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : hasSubmitted
+                        ? 'border-[#A9E7CF] bg-[#ECFBF4] text-[#047857]'
+                        : isRegistrationOpen
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                          : 'border-[#DCE3EB] bg-[#F1F5F9] text-[#7A8493]'
+              }`}
+            >
+              {suspendedSubmitted
+                ? 'Ditangguhkan'
+                : suspendedEmpty
+                  ? 'Hanya Lihat'
+                  : status.isReturned
+                    ? 'Perlu Perbaikan'
+                    : hasSubmitted
+                      ? 'Sudah Mengajukan'
+                      : isRegistrationOpen
+                        ? 'Formulir Terbuka'
+                        : 'Pendaftaran Ditutup'}
             </span>
           </div>
           <h3 className="mt-5 text-[18px] font-bold">Pengajuan Yudisium</h3>
-          <p className="mt-3 text-[12px] leading-5 text-[#596679]">Lengkapi dan unggah berkas persyaratan kelulusan untuk memulai proses verifikasi.</p>
-          {finalBAAvailable ? (
-            <button type="button" disabled className="mt-auto flex w-full cursor-default items-center justify-center rounded-xl bg-[#ECFBF4] py-3 text-[13px] font-bold text-[#047857]">
+          <p className="mt-3 text-[12px] leading-5 text-[#596679]">
+            {suspendedSubmitted
+              ? `Pengajuan ditangguhkan selama masa skorsing akademik${
+                  status.suspensionDurationLabel ? ` ${status.suspensionDurationLabel}` : ''
+                }.`
+              : suspendedEmpty
+                ? 'Data dan dokumen lama dapat dilihat tanpa diubah selama skorsing.'
+                : 'Lengkapi dan unggah berkas persyaratan kelulusan untuk memulai proses verifikasi.'}
+          </p>
+          {suspendedSubmitted ? (
+            <button
+              type="button"
+              onClick={() => navigate('/pengajuan-yudisium')}
+              className="mt-auto flex h-[46px] w-full items-center justify-center rounded-xl bg-rose-50 text-[13px] font-bold text-rose-600 transition hover:bg-rose-100"
+            >
+              Pengajuan Ditangguhkan
+            </button>
+          ) : suspendedEmpty ? (
+            <button
+              type="button"
+              onClick={() => navigate('/pengajuan-yudisium')}
+              className="mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]"
+            >
+              Hanya Lihat <Lock size={14} />
+            </button>
+          ) : finalBAAvailable ? (
+            <button type="button" disabled className="mt-auto flex h-[46px] w-full cursor-default items-center justify-center rounded-xl bg-[#ECFBF4] text-[13px] font-bold text-[#047857]">
               Berkas Disetujui &amp; Selesai
             </button>
           ) : !hasSubmitted && !isRegistrationOpen ? (
-            <button type="button" disabled className="mt-auto flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-[#DCE3EB] bg-[#F1F5F9] py-3 text-[13px] font-bold text-[#94A3B8]">
+            <button type="button" disabled className="mt-auto flex h-[46px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-[#DCE3EB] bg-[#F1F5F9] text-[13px] font-bold text-[#94A3B8]">
               Pendaftaran Ditutup <Lock size={14} />
             </button>
           ) : (
-            <button type="button" onClick={() => navigate('/pengajuan-yudisium')} className="mt-auto flex w-full items-center justify-center gap-3 rounded-xl bg-[#03447E] py-3 text-[13px] font-bold text-white transition hover:bg-[#063B69]">
+            <button type="button" onClick={() => navigate('/pengajuan-yudisium')} className="mt-auto flex h-[46px] w-full items-center justify-center gap-3 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]">
               {hasSubmitted ? 'Lihat Pengajuan' : 'Mulai Pengajuan'} <span className="text-lg">→</span>
             </button>
           )}
@@ -963,26 +1323,76 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, final
         {/* 2. BERITA ACARA */}
         <div className="flex min-h-[250px] flex-col rounded-2xl bg-white p-6 shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
           <div className="flex items-center justify-between">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF8E7]">
-              <ShieldCheck size={22} strokeWidth={1.8} className="text-[#E89B00]" />
+            <div
+              className={`flex h-11 w-11 items-center justify-center rounded-xl ${
+                isNeutralBA ? 'bg-[#F8FAFC]' : 'bg-[#FFF8E7]'
+              }`}
+            >
+              <ShieldCheck
+                size={22}
+                strokeWidth={1.8}
+                className={isNeutralBA ? 'text-[#94A3B8]' : 'text-[#E89B00]'}
+              />
             </div>
-            <span className={`rounded-full border px-3 py-1 text-[10px] font-semibold ${finalBAAvailable ? 'border-[#A9E7CF] bg-[#ECFBF4] text-[#047857]' : draftAvailable ? 'border-[#A9D5FF] bg-[#F0F7FF] text-[#07518D]' : 'border-[#E9E0C4] bg-[#FFFDF5] text-[#758095]'}`}>
-              {finalBAAvailable ? 'Dokumen Terbit' : draftAvailable ? 'Draft Siap Ditinjau' : 'Belum Ada Draft'}
+            <span
+              className={`rounded-full border px-3.5 py-1 text-[10.5px] font-semibold ${
+                suspendedSubmitted
+                  ? 'border-rose-200 bg-rose-50 text-rose-600'
+                  : finalBAAvailable
+                    ? 'border-[#A9E7CF] bg-[#ECFBF4] text-[#047857]'
+                    : draftAvailable
+                      ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]'
+              }`}
+            >
+              {suspendedSubmitted
+                ? 'Belum Terbit'
+                : finalBAAvailable
+                  ? 'Dokumen Terbit'
+                  : draftAvailable
+                    ? 'Draft Siap Ditinjau'
+                    : 'Belum Ada Draft'}
             </span>
           </div>
           <h3 className="mt-5 text-[18px] font-bold">Berita Acara</h3>
           <p className="mt-3 text-[12px] leading-5 text-[#7A8493]">
-            {finalBAAvailable ? 'Unduh Berita Acara kelulusan resmi ber-Tanda Tangan Elektronik.' : draftAvailable ? 'Draft Berita Acara Kelulusan telah diterbitkan dan siap diperiksa.' : 'Draft Berita Acara Kelulusan diterbitkan otomatis setelah verifikasi berkas disetujui staf akademik.'}
+            {suspendedSubmitted
+              ? 'Berita Acara belum dapat diterbitkan karena pengajuan ditangguhkan.'
+              : suspendedEmpty
+                ? 'Draft Berita Acara belum tersedia selama masa skorsing.'
+                : finalBAAvailable
+                  ? 'Unduh Berita Acara kelulusan resmi ber-Tanda Tangan Elektronik.'
+                  : draftAvailable
+                    ? 'Draft Berita Acara Kelulusan telah diterbitkan dan siap diperiksa.'
+                    : 'Draft Berita Acara Kelulusan diterbitkan otomatis setelah verifikasi berkas disetujui staf akademik.'}
           </p>
-          <button
-            type="button"
-            disabled={!draftAvailable && !finalBAAvailable}
-            onClick={() => navigate('/berita-acara')}
-            className={`mt-auto flex w-full items-center justify-center gap-2 rounded-xl py-3 text-[13px] font-bold ${draftAvailable || finalBAAvailable ? 'bg-[#03447E] text-white transition hover:bg-[#063B69]' : 'cursor-not-allowed border border-[#DCE3EB] bg-[#F0F4F8] text-[#9BAFC4]'}`}
-          >
-            {finalBAAvailable ? 'Unduh Berita Acara' : draftAvailable ? 'Periksa Draft Berita Acara' : 'Belum Tersedia'}
-            {(draftAvailable || finalBAAvailable) && <span className="text-lg">→</span>}
-          </button>
+          {suspendedSubmitted ? (
+            <button
+              type="button"
+              onClick={() => navigate('/berita-acara')}
+              className="mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]"
+            >
+              Lihat Status Berita Acara <span className="text-lg">→</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={suspendedEmpty || (!draftAvailable && !finalBAAvailable)}
+              onClick={() => navigate('/berita-acara')}
+              className={`mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl text-[13px] font-bold ${
+                !suspendedEmpty && (draftAvailable || finalBAAvailable)
+                  ? 'bg-[#03447E] text-white transition hover:bg-[#063B69]'
+                  : 'cursor-not-allowed border border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8]'
+              }`}
+            >
+              {finalBAAvailable
+                ? 'Unduh Berita Acara'
+                : draftAvailable
+                  ? 'Periksa Draft Berita Acara'
+                  : 'Belum Tersedia'}
+              {!suspendedEmpty && (draftAvailable || finalBAAvailable) && <span className="text-lg">→</span>}
+            </button>
+          )}
         </div>
 
         {/* 3. PANDUAN */}
@@ -991,11 +1401,11 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, final
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF5FF]">
               <BookOpen size={22} strokeWidth={1.8} className="text-[#06447B]" />
             </div>
-            <span className="rounded-full border border-[#E0E4EA] bg-[#F6F7F8] px-3 py-1 text-[10px] font-semibold text-[#596679]">Dokumen Resmi</span>
+            <span className="rounded-full border border-[#E0E4EA] bg-[#F6F7F8] px-3.5 py-1 text-[10.5px] font-semibold text-[#596679]">Dokumen Resmi</span>
           </div>
           <h3 className="mt-5 text-[18px] font-bold">Panduan dan Dokumen</h3>
           <p className="mt-3 text-[12px] leading-5 text-[#596679]">Akses format dokumen yang dibutuhkan untuk pengajuan yudisium.</p>
-          <button type="button" onClick={() => navigate('/panduan')} className="mt-auto flex w-full items-center justify-center gap-3 rounded-xl border border-[#DCE3EB] bg-white py-3 text-[13px] font-bold text-[#26354A] transition hover:bg-[#F7F9FC]">
+          <button type="button" onClick={() => navigate('/panduan')} className="mt-auto flex h-[46px] w-full items-center justify-center gap-3 rounded-xl border border-[#DCE3EB] bg-white text-[13px] font-bold text-[#26354A] transition hover:bg-[#F7F9FC]">
             Lihat Panduan &amp; Template <span className="text-lg text-[#687588]">→</span>
           </button>
         </div>
@@ -1010,6 +1420,8 @@ function getApplicationHeading(status) {
 }
 
 function getApplicationBadge(status) {
+  if (status.isSuspended) return 'Ditangguhkan'
+  if (status.isReturned) return 'Dikembalikan untuk Revisi'
   if (status.tahap7.status === 'completed') return 'Selesai & Lulus Pleno'
   if (status.tahap6.status === 'completed') return 'Pengesahan Kadep Selesai'
   if (status.tahap5.status === 'completed') return 'Tahap 6: Pengesahan Kadep'
@@ -1020,42 +1432,63 @@ function getApplicationBadge(status) {
 }
 
 function getApplicationBadgeType(status) {
+  if (status.isSuspended) return 'danger'
+  if (status.isReturned) return 'warning'
   if (status.tahap7.status === 'completed') return 'success'
   if (status.tahap3.draftBAAvailable) return 'info'
   return 'active'
 }
 
+function getApplicationDescription(status, finalBAAvailable) {
+  if (status.isSuspended) {
+    const periodName = status.suspensionPeriodName || status.periode?.nama || 'Periode Berjalan'
+    const durationText = status.suspensionDurationLabel
+      ? ` • Masa skorsing ${status.suspensionDurationLabel}`
+      : ''
+    return `${periodName}${durationText}`
+  }
+  if (status.tahap1.submittedAt) {
+    return `Diajukan pada ${formatDate(status.tahap1.submittedAt)} • ${
+      status.isReturned
+        ? 'Perlu Perbaikan Data'
+        : finalBAAvailable
+          ? 'Yudisium Selesai'
+          : 'Sedang Diproses'
+    }`
+  }
+  return 'Pengajuan sedang diproses'
+}
+
 function getBAHeading(status) {
+  if (status.isSuspended) return 'Berita Acara Ditangguhkan'
   if (status.tahap7.status === 'completed') return 'Berita Acara Telah Tersedia'
   if (status.tahap3.draftBAAvailable) return 'Draft Siap Ditinjau'
   return 'Draft Belum Tersedia'
 }
 
 function getBABadge(status) {
+  if (status.isSuspended) return 'Ditangguhkan'
   if (status.tahap7.status === 'completed') return 'Siap Diunduh'
   if (status.tahap3.draftBAAvailable) return 'Perlu Review Mahasiswa'
   return 'Menunggu Verifikasi Berkas'
 }
 
 function getBABadgeType(status) {
+  if (status.isSuspended) return 'danger'
   if (status.tahap7.status === 'completed') return 'success'
   if (status.tahap3.draftBAAvailable) return 'info'
   return 'neutral'
 }
 
 function getBADescription(status) {
-  if (status.tahap7.status === 'completed') return 'Berita Acara sudah tersedia'
+  if (status.isSuspended) {
+    return status.suspensionEndDate
+      ? `Dapat mengajukan kembali mulai ${formatDate(status.suspensionEndDate)}`
+      : 'Dapat mengajukan kembali setelah masa skorsing berakhir'
+  }
+  if (status.tahap7.status === 'completed') return 'Berita Acara resmi sudah tersedia dan siap diunduh.'
   if (status.tahap3.draftBAAvailable) return 'Draft Berita Acara telah diterbitkan dan menunggu konfirmasi Anda.'
   return 'Draft BA diterbitkan setelah verifikasi berkas disetujui'
-}
-
-function formatDate(date) {
-  if (!date) return '-'
-  try {
-    return new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date(date))
-  } catch {
-    return date
-  }
 }
 
 function formatShortDate(date) {
@@ -1067,18 +1500,32 @@ function formatShortDate(date) {
   }
 }
 
-function ProfileAvatar({ photo, name = '', size = 'small' }) {
+function ProfileAvatar({ photo, email = '', name = '', size = 'small' }) {
   const [imageError, setImageError] = useState(false)
-  const showPhoto = photo && !imageError
-  const sizeClass = size === 'large' ? 'h-[72px] w-[72px]' : 'h-[36px] w-[36px]'
-  const initial = (name || 'M').trim().charAt(0).toUpperCase()
+  const savedPhoto =
+    (email && localStorage.getItem(`profile_photo_${email}`)) ||
+    photo ||
+    null
+  const showPhoto = Boolean(savedPhoto) && !imageError
+  const sizeClass = size === 'large' ? 'h-[72px] w-[72px]' : 'h-9 w-9 lg:h-10 lg:w-10'
 
   return (
-    <div className={`${sizeClass} rounded-full overflow-hidden bg-[#0E8388] text-white font-bold flex items-center justify-center`}>
+    <div
+      title={name}
+      className={`${sizeClass} shrink-0 rounded-full overflow-hidden`}
+    >
       {showPhoto ? (
-        <img src={photo} alt="Foto profil" className="h-full w-full object-cover" onError={() => setImageError(true)} />
+        <img
+          src={savedPhoto}
+          alt={name ? `Foto profil ${name}` : 'Foto profil'}
+          className="h-full w-full object-cover"
+          onError={() => setImageError(true)}
+        />
       ) : (
-        <span className={size === 'large' ? 'text-2xl' : 'text-sm'}>{initial}</span>
+        <div className="relative h-full w-full rounded-full bg-[#c7cbd1] flex items-center justify-center overflow-hidden">
+          <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
+          <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
+        </div>
       )}
     </div>
   )

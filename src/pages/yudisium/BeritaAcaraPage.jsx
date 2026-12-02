@@ -15,6 +15,7 @@ import {
   Printer,
   Download,
   FileSpreadsheet,
+  FileUp,
   ZoomIn,
   ZoomOut,
   Maximize2,
@@ -28,6 +29,7 @@ import {
   Hourglass,
   Loader2,
   ClipboardList,
+  ClipboardCheck,
 } from 'lucide-react'
 
 import { clearUser, logout } from '../../services/auth'
@@ -43,6 +45,7 @@ import {
   beritaAcaraViewState,
   buildRekapHtml,
   cleanNim,
+  getSuspensionInfo,
   trackingDates,
   trackingState,
 } from '../../services/mahasiswaStatus'
@@ -134,9 +137,6 @@ function Sidebar({ isOpen, onClose }) {
   )
 }
 
-// ============================================================================
-// KOMPONEN HEADER
-// ============================================================================
 function Header({ onOpenSidebar }) {
   const navigate = useNavigate()
 
@@ -272,11 +272,7 @@ function Header({ onOpenSidebar }) {
   )
 }
 
-// ============================================================================
-// KOMPONEN PELACAKAN PROGRES
-// ============================================================================
 function ProgressTracker({ activeStep = 4, dates = {} }) {
-  // TODO: endpoint belum ada — tanggal tiap tahap selain pengajuan belum tersedia di API
   const steps = [
     { title: 'Pengajuan Yudisium', desc: 'Unggah berkas persyaratan', date: dates[1] },
     { title: 'Verifikasi Pengajuan Yudisium', desc: 'Staf akademik memeriksa berkas', date: dates[2] },
@@ -303,10 +299,7 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
 
       <div className="overflow-x-auto pb-4 pt-2">
         <div className="min-w-[840px] relative px-6">
-          {/* GARIS PENGHUBUNG BASE */}
           <div className="absolute top-[20px] left-[7.14%] right-[7.14%] h-[4px] bg-slate-200 -z-0" />
-
-          {/* GARIS AKTIF */}
           <div
             className="absolute top-[20px] left-[7.14%] h-[4px] bg-[#173b6d] transition-all duration-500 -z-0"
             style={{ width: `${((activeStep - 1) / 6) * 85.72}%` }}
@@ -320,7 +313,6 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
 
               return (
                 <div key={stepNum} className="flex flex-col items-center">
-                  {/* BULATAN STEP */}
                   {isCompleted ? (
                     <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#173b6d] text-white shadow-xs">
                       <Check size={18} strokeWidth={2.8} />
@@ -335,21 +327,18 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
                     </div>
                   )}
 
-                  {/* JUDUL STEP */}
                   <div className="mt-3.5 h-9 flex items-start justify-center">
                     <h4 className="text-xs font-bold text-slate-900 leading-snug px-1">
                       {step.title}
                     </h4>
                   </div>
 
-                  {/* DESKRIPSI TEKS */}
                   <div className="mt-1 h-9 flex items-start justify-center">
                     <p className="text-[11px] text-slate-500 leading-tight px-1">
                       {step.desc}
                     </p>
                   </div>
 
-                  {/* BADGE STATUS */}
                   <div className="mt-2.5 h-6 flex items-center justify-center">
                     {isActive && (
                       <span className="rounded-full bg-[#fef08a]/70 px-3.5 py-0.5 text-[11px] font-bold text-[#78350f] border-0">
@@ -368,7 +357,6 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
                     )}
                   </div>
 
-                  {/* TIMESTAMP TANGGAL */}
                   <div className="mt-1 h-4 flex items-center justify-center">
                     {isCompleted && step.date ? (
                       <p className="text-[11px] font-medium text-slate-900">{step.date}</p>
@@ -386,9 +374,6 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
   )
 }
 
-// ============================================================================
-// KOMPONEN PRATINJAU DOKUMEN BA
-// ============================================================================
 function DocumentViewer({
   title = 'Pratinjau Dokumen Berita Acara Rapat Yudisium',
   html = '',
@@ -469,7 +454,6 @@ function DocumentViewer({
         </div>
       </div>
 
-      {/* RENDER DOKUMEN PDF BERITA ACARA */}
       <div className="p-4 sm:p-6 bg-slate-100 flex justify-center overflow-x-auto min-h-[560px]">
         <div
           className="bg-white shadow-md rounded-lg max-w-[850px] w-full h-[650px] border border-slate-200 overflow-hidden transition-all duration-200"
@@ -505,14 +489,10 @@ function DocumentViewer({
   )
 }
 
-// ============================================================================
-// MAIN PAGE COMPONENT
-// ============================================================================
 export default function BeritaAcaraPage() {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  // Data akun (GET /me) dan pengajuan milik mahasiswa (GET /pengajuan/me)
   const user = useCurrentUser()
   const { pengajuan, loading, error, reload } = useMyPengajuan()
 
@@ -524,19 +504,20 @@ export default function BeritaAcaraPage() {
   const [downloading, setDownloading] = useState(false)
   const [viewerDoc, setViewerDoc] = useState({ key: '', html: '', error: '' })
 
-  // State tampilan ('1' | '2' | '3' | '4A' | '4B' | '5') diturunkan dari status pengajuan di server.
-  // '3' (form catatan revisi) hanyalah tampilan lokal setelah mahasiswa menekan "Data Salah".
-  const baseState = loading ? '' : beritaAcaraViewState(pengajuan)
+  const baseState = loading ? '' : beritaAcaraViewState(pengajuan, user)
   const viewState = showRevisionForm && baseState === '2' ? '3' : baseState
 
-  // Tombol "Data Salah" di email membuka halaman ini dengan ?aksi=salah -> langsung buka form catatan.
-  // "Data Benar" sengaja tidak mengonfirmasi otomatis: mahasiswa tetap melihat rekap lalu menekan tombolnya sendiri.
+  const suspension = getSuspensionInfo(user, pengajuan)
+  const endDateFormatted = suspension.endDateFormatted
+  const periodeLabel = suspension.periode || 'yudisium periode ini'
+
   const [searchParams] = useSearchParams()
   const aksiEmail = searchParams.get('aksi')
   useEffect(() => {
     if (aksiEmail === 'salah' && baseState === '2') setShowRevisionForm(true)
   }, [aksiEmail, baseState])
-  const { step: activeStep } = trackingState(pengajuan)
+
+  const { step: activeStep } = trackingState(pengajuan, user)
   const dates = trackingDates(pengajuan)
 
   const identNama = user?.nama || user?.name || ''
@@ -544,7 +525,6 @@ export default function BeritaAcaraPage() {
   const identProdi = user?.prodiNama || user?.program_studi?.nama || ''
   const beritaAcaraId = pengajuan?.beritaAcaraId
 
-  // Dokumen yang ditampilkan di viewer: rekap data penilaian (tahap konfirmasi) atau pratinjau BA (terbit)
   const needsDoc = viewState === '2' || viewState === '3' || viewState === '5'
   const docKey = viewState === '5' ? `ba-${beritaAcaraId}` : 'rekap'
   const docLoading = needsDoc && viewerDoc.key !== docKey
@@ -557,8 +537,7 @@ export default function BeritaAcaraPage() {
       docKey.startsWith('ba-')
         ? beritaAcaraId
           ? previewBeritaAcara(beritaAcaraId).then((d) => d?.html || '')
-          : // ID BA datang dari GET /pengajuan/me -> berita_acara[] (butuh patch BE be-integrasi)
-            Promise.reject(new Error('ID Berita Acara belum tersedia dari server.'))
+          : Promise.reject(new Error('ID Berita Acara belum tersedia dari server.'))
         : getRekap().then((r) => buildRekapHtml(r, { nama: identNama, nim: identNim, prodi: identProdi }))
 
     request
@@ -574,7 +553,6 @@ export default function BeritaAcaraPage() {
     }
   }, [needsDoc, docKey, beritaAcaraId, identNama, identNim, identProdi])
 
-  // Data Benar -> PATCH /pengajuan/me/konfirmasi { konfirmasi: 'benar' }
   const handleConfirmBenar = async () => {
     setSubmitting(true)
     setSubmitErr('')
@@ -588,7 +566,6 @@ export default function BeritaAcaraPage() {
     }
   }
 
-  // Data Salah -> PATCH /pengajuan/me/konfirmasi { konfirmasi: 'salah', catatan }
   const handleSendRevision = async (e) => {
     e.preventDefault()
     if (!revisionNote.trim()) {
@@ -614,7 +591,6 @@ export default function BeritaAcaraPage() {
     }
   }
 
-  // Unduh / buka PDF resmi (GET /berita-acara/{id}/export; baru tersedia setelah pengesahan selesai)
   const handlePdf = async (mode) => {
     if (!beritaAcaraId) {
       setSubmitErr('ID Berita Acara belum tersedia dari server.')
@@ -662,6 +638,182 @@ export default function BeritaAcaraPage() {
               <span>{error}</span>
             </div>
           )}
+
+          {/* TAMPILAN SKORSING: DRAFT BELUM TERSEDIA (KOSONG) */}
+          {viewState === 'SUSPENDED_EMPTY' && (
+            <div className="space-y-6">
+              <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
+                <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Berita Acara</h2>
+                <p className="mt-2 text-xs sm:text-sm text-gray-500">
+                  Pusat peninjauan draft, konfirmasi data kelulusan, dan pengunduhan dokumen resmi Berita Acara
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white p-6 sm:p-10 shadow-sm text-center space-y-6">
+                <div className="relative mx-auto h-20 w-20 flex items-center justify-center rounded-2xl bg-[#eef4ff] text-[#1e3a8a]">
+                  <FileSpreadsheet size={36} />
+                  <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#855b14] border-2 border-white" />
+                  <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-md border border-slate-200 text-slate-600">
+                    <Hourglass size={14} />
+                  </div>
+                </div>
+
+                <div className="max-w-xl mx-auto space-y-1.5">
+                  <h3 className="text-xl font-bold text-gray-950">Draft Belum Tersedia — Masa Skorsing</h3>
+                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
+                    Draft Berita Acara belum tersedia selama masa skorsing.
+                    <br />
+                    Data dan dokumen pengajuan sebelumnya tetap tersimpan.
+                    <br />
+                    {endDateFormatted
+                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto pt-2 text-left">
+                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                          <span className="h-2 w-2 rounded-full bg-[#855b14]" />
+                          <span>Status Saat Ini</span>
+                        </div>
+                        <FileUp size={19} className="text-slate-400" />
+                      </div>
+                      <h4 className="font-bold text-base text-slate-900">Skorsing Masih Aktif</h4>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        Data dan dokumen sebelumnya hanya dapat dilihat. Pengajuan ulang tersedia setelah skorsing berakhir.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => navigate('/pengajuan-yudisium')}
+                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#033A6D] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#022d56] transition shadow-xs"
+                    >
+                      <span>Hanya Lihat</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                          <span className="h-2 w-2 rounded-full bg-[#93c5fd]" />
+                          <span>Setelah Masa Skorsing</span>
+                        </div>
+                        <ClipboardCheck size={19} className="text-slate-400" />
+                      </div>
+                      <h4 className="font-bold text-base text-slate-900">
+                        {endDateFormatted ? `Akses Dibuka ${endDateFormatted}` : 'Akses Dibuka Setelah Skorsing'}
+                      </h4>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        Data dan dokumen lama tetap tersimpan. Setelah skorsing berakhir, ajukan kembali tanpa perlu mengisi ulang.
+                      </p>
+                    </div>
+
+                    <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-white p-3 text-xs sm:text-sm text-slate-700 shadow-2xs border border-slate-100">
+                      <Info size={16} className="text-amber-500 shrink-0" />
+                      <span>
+                        {endDateFormatted ? `Masa skorsing hingga ${endDateFormatted}` : 'Dalam masa skorsing aktif'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAMPILAN SKORSING: BERITA ACARA DITANGGUHKAN (TERISI) */}
+          {viewState === 'SUSPENDED_SUBMITTED' && (
+            <div className="space-y-6">
+              <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
+                <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Berita Acara</h2>
+                <p className="mt-2 text-xs sm:text-sm text-gray-500">
+                  Pusat peninjauan draft, konfirmasi data kelulusan, dan pengunduhan dokumen resmi Berita Acara
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white p-6 sm:p-10 shadow-sm text-center space-y-6">
+                <div className="relative mx-auto h-20 w-20 flex items-center justify-center rounded-2xl bg-[#eef4ff] text-[#1e3a8a]">
+                  <FileSpreadsheet size={36} />
+                  <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#855b14] border-2 border-white" />
+                  <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-md border border-slate-200 text-slate-600">
+                    <Hourglass size={14} />
+                  </div>
+                </div>
+
+                <div className="max-w-xl mx-auto space-y-1.5">
+                  <h3 className="text-xl font-bold text-gray-950">Berita Acara Ditangguhkan</h3>
+                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
+                    Berita Acara belum dapat diterbitkan karena pengajuan {periodeLabel}
+                    {suspension.durasi
+                      ? ` dibatalkan sementara akibat masa skorsing akademik selama ${suspension.durasi}.`
+                      : ' dibatalkan sementara akibat masa skorsing akademik.'}
+                    <br />
+                    {endDateFormatted
+                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto pt-2 text-left">
+                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                          <span className="h-2 w-2 rounded-full bg-[#855b14]" />
+                          <span>Status Saat Ini</span>
+                        </div>
+                        <FileUp size={19} className="text-slate-400" />
+                      </div>
+                      <h4 className="font-bold text-base text-slate-900">Masa Skorsing Akademik</h4>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        Pengajuan {periodeLabel.replace(/^yudisium\s+/i, '')} ditangguhkan berdasarkan evaluasi Kepala Departemen. Berita Acara final belum dapat diterbitkan.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => navigate('/pengajuan-yudisium/tracking')}
+                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#033A6D] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#022d56] transition shadow-xs"
+                    >
+                      <span>Lihat Status Pengajuan</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                          <span className="h-2 w-2 rounded-full bg-[#93c5fd]" />
+                          <span>Langkah Selanjutnya</span>
+                        </div>
+                        <ClipboardCheck size={19} className="text-slate-400" />
+                      </div>
+                      <h4 className="font-bold text-base text-slate-900">Pengajuan Kembali</h4>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        {endDateFormatted
+                          ? `Anda dapat mendaftar kembali mulai ${endDateFormatted}. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.`
+                          : 'Anda dapat mendaftar kembali setelah masa skorsing selesai. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.'}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-white p-3 text-xs sm:text-sm text-slate-700 shadow-2xs border border-slate-100">
+                      <Info size={16} className="text-amber-500 shrink-0" />
+                      <span>
+                        {endDateFormatted ? `Mulai ${endDateFormatted}` : 'Setelah masa skorsing berakhir'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* TAMPILAN 1: DRAFT BELUM TERSEDIA */}
           {viewState === '1' && (
             <div className="space-y-6">
@@ -903,7 +1055,6 @@ export default function BeritaAcaraPage() {
                     </p>
                     <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-slate-900">
                       <Calendar size={15} className="text-emerald-600 shrink-0" />
-                      {/* TODO: endpoint belum ada — waktu konfirmasi tidak dikirim API, memakai updated_at pengajuan */}
                       <span>{pengajuan?.updatedAt ? formatDate(pengajuan.updatedAt, true) : '-'}</span>
                     </div>
                   </div>

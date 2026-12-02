@@ -1,13 +1,14 @@
 /* =========================================================
    Normalizer & pemetaan status khusus Mahasiswa.
-   Response backend belum punya contoh, jadi dibaca toleran.
+   Diselaraskan dengan siyudis-master (routes/api.php,
+   PengajuanYudisiumController) & keputusan T-07 / T-15 / T-23.
 ========================================================= */
 import { formatDate } from './normalize'
 
 export const FILE_TYPES = ['pdf', 'image', 'file', 'png', 'jpg', 'jpeg', 'upload', 'document']
 export const isFileType = (t) => FILE_TYPES.includes(String(t || '').toLowerCase())
 
-// data_type -> aturan unggah di UI (server menerima pdf, jpg, jpeg, png maks 5MB)
+// data_type -> aturan unggah di UI (K-27 / T-12: semua dokumen maks 5MB)
 export function uploadRule(type) {
   const t = String(type || '').toLowerCase()
   if (t === 'pdf') return { accept: '.pdf', label: 'PDF' }
@@ -38,10 +39,9 @@ export function isEventOpen(event, now = Date.now()) {
   return true
 }
 
-/* ---------------- Pencarian struktur response (nama key backend belum pasti) ---------------- */
+/* ---------------- Pencarian struktur response ---------------- */
 const looksLikeField = (x) => x && typeof x === 'object' && ('field_name' in x || 'data_type' in x)
 
-// Cari array field form di kedalaman mana pun: [{ field_name, data_type, ... }]
 export function findFieldArray(node, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 7) return null
   if (Array.isArray(node)) {
@@ -59,21 +59,19 @@ export function findFieldArray(node, depth = 0) {
   return null
 }
 
-// Cari objek periode (punya nama_event) di kedalaman mana pun
 export function findEventObject(node, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 7) return null
   if (!Array.isArray(node) && 'nama_event' in node) return node
-  for (const value of Object.values(Array.isArray(node) ? node : node)) {
+  for (const value of Object.values(node)) {
     const found = findEventObject(value, depth + 1)
     if (found) return found
   }
   return null
 }
 
-// NIM yang tersimpan kadang berupa potongan email (tanpa angka) -> bukan NIM, jangan diisikan otomatis
 export const cleanNim = (v) => (/\d/.test(String(v ?? '')) ? String(v).trim() : '')
 
-/* ---------------- Form aktif ---------------- */
+/* ---------------- Form aktif (GET /api/pengajuan/active-form) ---------------- */
 export function normalizeFormField(f = {}) {
   return {
     id: f.id ?? f.form_field_id,
@@ -87,8 +85,6 @@ export function normalizeFormField(f = {}) {
   }
 }
 
-// Response GET /pengajuan/active-form -> { event, eventId, formName, fields }
-// Struktur dibaca dengan pencarian bertingkat agar tahan terhadap perbedaan nama key backend.
 export function normalizeActiveForm(data) {
   if (!data || typeof data !== 'object') return null
   const eventRaw = findEventObject(data)
@@ -107,12 +103,12 @@ export function normalizeActiveForm(data) {
   }
 }
 
-/* ---------------- Pengajuan milik mahasiswa ---------------- */
+/* ---------------- Pengajuan milik mahasiswa (GET /api/pengajuan/me) ---------------- */
 export function normalizeMyPengajuan(data) {
   const d = data && typeof data === 'object' ? data.pengajuan ?? data : null
   if (!d || (d.id === undefined && d.pengajuan_id === undefined && !d.status)) return null
 
-  const rawValues = d.field_values ?? d.fieldValues ?? d.values ?? d.jawaban ?? d.answers ?? []
+  const rawValues = d.field_values ?? []
   const list = Array.isArray(rawValues)
     ? rawValues
     : Object.entries(rawValues || {}).map(([k, v]) => ({ form_field_id: k, value: v }))
@@ -128,15 +124,16 @@ export function normalizeMyPengajuan(data) {
       type: field.data_type ?? it.data_type ?? '',
       required: field.is_required,
       order: field.order_position ?? idx,
-      value: it.value ?? it.nilai ?? '',
-      fileName: it.original_name ?? it.file_name ?? upload.original_name ?? '',
-      size: it.size ?? it.file_size ?? upload.size ?? null,
+      value: it.value ?? '',
+      fileName: it.original_name ?? upload.original_name ?? '',
+      size: it.size ?? upload.size ?? null,
       uploadedAt: it.updated_at ?? it.created_at ?? null,
     }
   })
 
-  const baRaw = d.berita_acara ?? d.beritaAcara ?? null
+  const baRaw = d.berita_acara ?? null
   const ba = Array.isArray(baRaw) ? baRaw[baRaw.length - 1] ?? null : baRaw
+
   return {
     raw: d,
     id: d.pengajuan_id ?? d.id ?? null,
@@ -145,10 +142,53 @@ export function normalizeMyPengajuan(data) {
     event: normalizeEvent(d.yudisium_event ?? d.event),
     submittedAt: d.submitted_at ?? d.created_at ?? null,
     updatedAt: d.updated_at ?? null,
-    catatan: d.catatan_koreksi_mahasiswa ?? d.catatan_revisi ?? d.catatan_revisi_mahasiswa ?? d.catatan ?? d.revision_note ?? '',
+    catatan: d.catatan_koreksi_mahasiswa ?? '',
     fieldValues,
     beritaAcaraId: d.berita_acara_id ?? ba?.id ?? null,
     beritaAcaraStatus: ba?.status ?? d.berita_acara_status ?? null,
+  }
+}
+
+/* ---------------- Status Skorsing (berdasarkan keputusan T-07, T-15, T-23) ---------------- */
+export function formatSuspensionDate(date) {
+  if (!date) return ''
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(date))
+  } catch {
+    return String(date)
+  }
+}
+
+export function getSuspensionInfo(user = null, pengajuan = null) {
+  const raw = pengajuan?.raw ?? pengajuan ?? {}
+  const u = user ?? {}
+
+  // Keputusan T-15: status nonaktif akun menggunakan kolom users.is_active
+  const isSuspended = Boolean(
+    u?.is_active === false ||
+      u?.is_active === 0 ||
+      raw?.is_suspended === true ||
+      raw?.is_skorsing === true
+  )
+
+  const hasSubmission = Boolean(
+    pengajuan && (pengajuan.id || raw.id || pengajuan.status)
+  )
+
+  const endDate = raw?.skorsing_selesai_at ?? u?.skorsing_selesai_at ?? null
+
+  return {
+    isSuspended,
+    hasSubmission,
+    endDate,
+    endDateFormatted: formatSuspensionDate(endDate),
+    durasi: raw?.durasi_skorsing ?? '',
+    periode: pengajuan?.event?.periode ?? '',
+    alasan: raw?.catatan_revisi_internal ?? raw?.alasan_skorsing ?? '',
   }
 }
 
@@ -174,7 +214,6 @@ function flags(p) {
   return { completed, approvedKaprodi, inBA, staffVerified, studentConfirmed, draftAvailable }
 }
 
-// Bentuk sama dengan DEFAULT_STATUS lama di StudentDashboard
 export function buildYudisiumStatus(p) {
   if (!p) {
     return {
@@ -201,8 +240,16 @@ export function buildYudisiumStatus(p) {
 }
 
 /* ---------------- Tracking 7 langkah (halaman Pelacakan) ---------------- */
-// mode: 'normal' | 'revisi' | 'disetujui'
-export function trackingState(p) {
+// mode: 'normal' | 'revisi' | 'disetujui' | 'skorsing'
+export function trackingState(p, user = null) {
+  const susp = getSuspensionInfo(user, p)
+  if (susp.isSuspended) {
+    return {
+      step: 0,
+      mode: 'skorsing',
+      canEdit: false,
+    }
+  }
   if (!p) return { step: 0, mode: 'normal', canEdit: false }
   const f = flags(p)
   const s = p.status
@@ -221,8 +268,11 @@ export function trackingDates(p) {
 }
 
 /* ---------------- Tampilan halaman Berita Acara mahasiswa ---------------- */
-// '1' draft belum tersedia | '2' review draft | '4A' sudah dikonfirmasi | '4B' revisi terkirim | '5' terbit
-export function beritaAcaraViewState(p) {
+export function beritaAcaraViewState(p, user = null) {
+  const susp = getSuspensionInfo(user, p)
+  if (susp.isSuspended) {
+    return susp.hasSubmission ? 'SUSPENDED_SUBMITTED' : 'SUSPENDED_EMPTY'
+  }
   if (!p) return '1'
   const f = flags(p)
   if (f.completed) return '5'
@@ -232,7 +282,7 @@ export function beritaAcaraViewState(p) {
   return '1'
 }
 
-/* ---------------- Rekap penilaian (9 data) ---------------- */
+/* ---------------- Rekap penilaian (GET /api/pengajuan/me/rekap) ---------------- */
 export const REKAP_FIELDS = [
   ['ipk', 'IPK'],
   ['persen_nilai_d', 'Persentase Nilai D (%)'],
@@ -251,7 +301,6 @@ const esc = (v) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
 
-// Susun dokumen HTML rekap data (ditampilkan di viewer pratinjau, tanpa script)
 export function buildRekapHtml(rekap, identity = {}) {
   const src = rekap?.penilaian ?? rekap?.data_penilaian ?? rekap ?? {}
   const rows = REKAP_FIELDS.map(([key, label]) => {

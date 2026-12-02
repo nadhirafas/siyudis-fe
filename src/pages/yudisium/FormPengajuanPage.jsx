@@ -1,4 +1,4 @@
-import { useState, Fragment } from 'react'
+import { useState, useEffect, Fragment } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -15,6 +15,7 @@ import {
   MinusCircle,
   CalendarClock,
   BadgeCheck,
+  CheckCircle2,
   Gavel,
   Clock,
   Info,
@@ -27,7 +28,14 @@ import {
 
 import { clearUser, logout } from '../../services/auth'
 import { formatDate } from '../../services/normalize'
-import { isWhatsappField } from '../../services/mahasiswaStatus'
+import { getMyPengajuan } from '../../services/mahasiswaApi'
+import {
+  formatBytes,
+  getSuspensionInfo,
+  isFileType,
+  isWhatsappField,
+  normalizeMyPengajuan,
+} from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
 
@@ -143,7 +151,7 @@ function Sidebar({ isOpen, onClose }) {
   )
 }
 
-function Header({ onOpenSidebar, user }) {
+function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
 
@@ -185,8 +193,19 @@ function Header({ onOpenSidebar, user }) {
           <Menu size={24} />
         </button>
         <div>
-          <h1 className="text-xl lg:text-[28px] font-bold leading-tight text-gray-950">Pengajuan Yudisium</h1>
-          <p className="hidden sm:block mt-0.5 text-xs lg:text-sm text-gray-500">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl lg:text-[28px] font-bold leading-tight text-gray-950">
+              Pengajuan Yudisium
+            </h1>
+            {showFormOpenBadge && (
+              <span className="inline-flex items-center rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                Formulir Terbuka
+              </span>
+            )}
+          </div>
+          <p className="hidden sm:block mt-0.5 text-xs lg:text-sm text-gray-500">
+            Sistem Informasi Yudisium Terpadu DTEDI SV UGM
+          </p>
         </div>
       </div>
 
@@ -276,7 +295,20 @@ function Header({ onOpenSidebar, user }) {
   )
 }
 
-function DocumentCard({ document, file, error, disabled, isClosed, onFileChange, onErrorChange }) {
+function DocumentCard({
+  document,
+  file,
+  existingFile,
+  error,
+  disabled,
+  isClosed,
+  isSuspended,
+  onFileChange,
+  onErrorChange,
+}) {
+  const isLocked = isClosed || isSuspended
+  const activeFile = file || existingFile
+
   const validateFile = (selectedFile) => {
     if (!selectedFile) return
 
@@ -297,6 +329,17 @@ function DocumentCard({ document, file, error, disabled, isClosed, onFileChange,
 
     onErrorChange(document.id, '')
     onFileChange(document.id, selectedFile)
+  }
+
+  const handleOpenPreview = () => {
+    if (file instanceof File) {
+      window.open(URL.createObjectURL(file), '_blank', 'noopener,noreferrer')
+      return
+    }
+    const targetUrl = existingFile?.url || existingFile?.file_url || existingFile?.path
+    if (targetUrl) {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+    }
   }
 
   if (disabled) {
@@ -366,21 +409,55 @@ function DocumentCard({ document, file, error, disabled, isClosed, onFileChange,
       </div>
 
       <div className="mt-auto pt-4">
-        {isClosed ? (
+        {isSuspended ? (
+          activeFile ? (
+            <>
+              <div className="mb-2 rounded-lg border border-[#cfd7e6] bg-white px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={18} className="shrink-0 text-[#16A34A]" />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-gray-800">
+                      {activeFile.name || activeFile.nama_file || 'Berkas Tersimpan'}
+                    </p>
+                    <p className="text-[10px] text-gray-500">
+                      {formatBytes(activeFile.size) || 'Berkas tersimpan'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleOpenPreview}
+                disabled={!file && !(existingFile?.url || existingFile?.file_url || existingFile?.path)}
+                className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Eye size={14} className="shrink-0" />
+                Lihat
+              </button>
+            </>
+          ) : (
+            <div className="flex h-9 w-full items-center justify-center rounded-lg border border-[#cfd7e6] bg-white/70 px-3 text-xs font-medium text-[#64748B]">
+              Tidak Berlaku
+            </div>
+          )
+        ) : isLocked ? (
           <div className="flex h-10 w-full items-center justify-center gap-2.5 rounded-xl border border-[#cbd5e1] bg-[#e2e8f0]/80 px-4 text-xs font-semibold text-[#94a3b8] cursor-not-allowed">
             <FileUp size={15} className="shrink-0 text-[#94a3b8]" />
             <span>Pendaftaran Ditutup</span>
             <span className="ml-auto font-normal text-[#a0aec0]">Maks 5MB</span>
           </div>
-        ) : file ? (
+        ) : activeFile ? (
           <>
             <div className="mb-2 rounded-lg border border-[#cfd7e6] bg-white px-3 py-2">
               <div className="flex items-center gap-2">
-                <FileUp size={19} className="shrink-0 text-[#38a169]" />
+                <CheckCircle2 size={18} className="shrink-0 text-[#16A34A]" />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-gray-800">{file.name}</p>
+                  <p className="truncate text-xs font-semibold text-gray-800">
+                    {activeFile.name || activeFile.nama_file}
+                  </p>
                   <p className="text-[10px] text-gray-500">
-                    {(file.size / 1024 / 1024).toFixed(1)} MB
+                    {formatBytes(activeFile.size) || 'Berkas tersimpan'}
                   </p>
                 </div>
               </div>
@@ -403,8 +480,9 @@ function DocumentCard({ document, file, error, disabled, isClosed, onFileChange,
 
               <button
                 type="button"
-                onClick={() => window.open(URL.createObjectURL(file), '_blank', 'noopener,noreferrer')}
-                className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50"
+                onClick={handleOpenPreview}
+                disabled={!file && !(existingFile?.url || existingFile?.file_url || existingFile?.path)}
+                className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Eye size={14} className="shrink-0" />
                 Lihat
@@ -456,7 +534,11 @@ function TextField({ label, value, onChange, placeholder, error, onBlur, disable
         disabled={disabled}
         placeholder={placeholder}
         className={`h-12 w-full rounded-xl border px-4 text-sm outline-none transition ${
-          disabled ? 'bg-[#f8fafc] border-slate-200 text-slate-500 cursor-not-allowed' : error ? 'border-red-400' : 'border-gray-300 focus:border-[#1f3d6d]'
+          disabled
+            ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+            : error
+              ? 'border-red-400'
+              : 'border-gray-300 focus:border-[#1f3d6d]'
         }`}
       />
       {error && (
@@ -480,7 +562,11 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           onBlur={onBlur}
           disabled={disabled}
           className={`h-12 w-full appearance-none rounded-xl border px-4 pr-11 text-sm outline-none transition ${
-            disabled ? 'bg-[#f8fafc] border-slate-200 text-slate-500 cursor-not-allowed' : error ? 'border-red-400' : 'border-gray-300 focus:border-[#1f3d6d]'
+            disabled
+              ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+              : error
+                ? 'border-red-400'
+                : 'border-gray-300 focus:border-[#1f3d6d]'
           }`}
         >
           <option value="">{placeholder}</option>
@@ -512,8 +598,8 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
 export default function FormPengajuanPage() {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [normalizedSubmission, setNormalizedSubmission] = useState(null)
 
-  // Profil, form aktif, periode, validasi, upload berkas, dan submit semuanya dari API lewat hook ini
   const {
     user,
     loading,
@@ -544,13 +630,80 @@ export default function FormPengajuanPage() {
     submit,
   } = useYudisiumForm('create')
 
-  // Selama data masih dimuat, jangan tampilkan status "Ditutup"
+  useEffect(() => {
+    let active = true
+    getMyPengajuan()
+      .then((res) => {
+        if (!active) return
+        setNormalizedSubmission(normalizeMyPengajuan(res))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const submissionRaw = normalizedSubmission?.raw ?? null
+  const subStatus = String(normalizedSubmission?.status || '').toLowerCase()
+
+  const suspension = getSuspensionInfo(user, normalizedSubmission)
+  const isSuspended = suspension.isSuspended
+  const endDateFormatted = suspension.endDateFormatted
+
+  const isPostSuspensionReady = Boolean(
+    !isSuspended &&
+      (submissionRaw?.is_post_suspension === true ||
+        submissionRaw?.ex_suspended === true ||
+        subStatus === 'ready_resubmit')
+  )
+
+  // Map berkas lama dari pengajuan sebelumnya (fieldValues maupun dokumen/files)
+  const existingFilesByDocId = {}
+  if (Array.isArray(normalizedSubmission?.fieldValues)) {
+    normalizedSubmission.fieldValues.forEach((fv) => {
+      if (fv.fieldId !== undefined && fv.fieldId !== null && (isFileType(fv.type) || fv.fileName)) {
+        if (fv.fileName || fv.value) {
+          existingFilesByDocId[fv.fieldId] = {
+            name: fv.fileName || String(fv.value).split('/').pop() || 'Berkas Tersimpan',
+            size: fv.size ?? null,
+            url: typeof fv.value === 'string' && /^https?:\/\//i.test(fv.value) ? fv.value : null,
+          }
+        }
+      }
+    })
+  }
+
+  const rawDocs =
+    submissionRaw?.dokumen ||
+    submissionRaw?.documents ||
+    submissionRaw?.berkas ||
+    submissionRaw?.files ||
+    []
+  if (Array.isArray(rawDocs)) {
+    rawDocs.forEach((item) => {
+      const docKey = item.form_field_id ?? item.field_id ?? item.dokumen_id ?? item.id
+      if (docKey !== undefined && docKey !== null && !existingFilesByDocId[docKey]) {
+        existingFilesByDocId[docKey] = {
+          name: item.nama_file || item.original_name || item.file_name || 'Berkas Tersimpan',
+          size: item.size || item.file_size || null,
+          url: item.file_url || item.url || item.path || null,
+        }
+      }
+    })
+  }
+
   const isClosed = formClosed && !loading
+  const isFormDisabled = isClosed || isSuspended
+  const effectiveIntegrityChecked = isSuspended || isPostSuspensionReady ? true : integrityChecked
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <Header onOpenSidebar={() => setSidebarOpen(true)} user={user} />
+      <Header
+        onOpenSidebar={() => setSidebarOpen(true)}
+        user={user}
+        showFormOpenBadge={isPostSuspensionReady}
+      />
 
       <main className="ml-0 lg:ml-[272px] pt-[88px]">
         <div className="mx-auto max-w-[1090px] px-4 sm:px-7 py-6 sm:py-8 space-y-6">
@@ -559,12 +712,46 @@ export default function FormPengajuanPage() {
             <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
               <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Formulir Pengajuan Yudisium</h2>
               <p className="mt-2 text-xs sm:text-sm text-gray-500">
-                Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk
-                melakukan pengajuan yudisium
+                {isSuspended
+                  ? 'Data dan dokumen pengajuan sebelumnya tetap tersimpan selama masa skorsing.'
+                  : isPostSuspensionReady
+                    ? 'Data dan dokumen dari pengajuan sebelumnya sudah terisi, Anda dapat mengajukan kembali tanpa perlu mengisi atau mengunggah ulang.'
+                    : 'Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk melakukan pengajuan yudisium'}
               </p>
             </div>
 
-            {isClosed ? (
+            {isSuspended ? (
+              <div className="flex items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#F8FAFC] p-5 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2E8F0] text-[#475569]">
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Skorsing aktif • Hanya lihat
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Data dapat dilihat tanpa diubah.{' '}
+                    {endDateFormatted
+                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
+                  </p>
+                </div>
+              </div>
+            ) : isPostSuspensionReady ? (
+              <div className="flex items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Masa skorsing selesai • Siap diajukan kembali
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Data dan dokumen lama tetap terisi. Periksa kembali kelengkapannya, lalu ajukan ulang.
+                  </p>
+                </div>
+              </div>
+            ) : isClosed ? (
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 rounded-2xl border border-slate-200 bg-[#f1f5f9] p-5 shadow-xs">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-200/80 text-slate-600">
                   <Clock size={20} />
@@ -605,6 +792,7 @@ export default function FormPengajuanPage() {
               Memuat formulir pengajuan...
             </div>
           )}
+
           {/* SECTION KETENTUAN, ALUR & HARDCOPY */}
           <section className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm space-y-6">
             <div className="flex items-start gap-4 border-b border-[#dce3ee] pb-5">
@@ -714,41 +902,40 @@ export default function FormPengajuanPage() {
           {/* SECTION IDENTITAS DIRI */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">Identitas Diri</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+                {isSuspended ? 'Identitas Diri • Hanya Lihat' : 'Identitas Diri'}
+              </h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-5 sm:p-8">
               <TextField
                 label="1. Nama Lengkap (Sesuai KTP/Ijazah/Akta)"
                 value={profile.name}
-                disabled={isClosed}
+                disabled={isFormDisabled}
                 onChange={(e) => setProfileField('name', e.target.value)}
                 onBlur={() => markTouched('name')}
                 placeholder="Masukkan nama lengkap sesuai KTP/Ijazah/Akta"
-                error={fieldError.name}
+                error={isFormDisabled ? '' : fieldError.name}
               />
               <TextField
                 label="2. Nomor Induk Mahasiswa (NIM)"
                 value={profile.nim}
-                disabled={isClosed}
+                disabled={isFormDisabled}
                 onChange={(e) => setProfileField('nim', e.target.value)}
                 onBlur={() => markTouched('nim')}
                 placeholder="Contoh: 21/478812/SV/18301"
-                error={fieldError.nim}
+                error={isFormDisabled ? '' : fieldError.nim}
               />
               <SelectField
                 label="3. Program Studi"
                 value={profile.prodiId}
-                disabled={isClosed || changingProdi}
+                disabled={isFormDisabled || changingProdi}
                 onChange={(e) => changeProdi(e.target.value)}
                 onBlur={() => markTouched('prodi')}
-                error={fieldError.prodi}
+                error={isFormDisabled ? '' : fieldError.prodi}
                 placeholder="Pilih Program Studi"
                 options={prodiOptions}
               />
 
-              {/* Field identitas tambahan mengikuti form aktif dari admin (dosen pembimbing, WhatsApp, link video, dst.).
-                  TODO: endpoint belum ada — daftar dosen pembimbing belum tersedia di API, sehingga
-                  "Dosen Pembimbing" tampil sebagai isian teks bila field-nya dibuat di form aktif. */}
               {textFields.map((field, idx) => {
                 const key = `f_${field.id}`
                 const label = `${idx + 4}. ${field.name}${field.required ? '' : ' (Opsional)'}`
@@ -759,22 +946,26 @@ export default function FormPengajuanPage() {
                       <label className="mb-2 block text-sm font-semibold">{label}</label>
                       <div
                         className={`flex overflow-hidden rounded-xl border ${
-                          isClosed ? 'border-slate-200 bg-[#f8fafc]' : fieldError[key] ? 'border-red-400' : 'border-gray-300'
+                          isFormDisabled
+                            ? 'border-slate-200 bg-[#f8fafc]'
+                            : fieldError[key]
+                              ? 'border-red-400'
+                              : 'border-gray-300'
                         }`}
                       >
-                        <span className={`flex items-center px-4 text-sm ${isClosed ? 'bg-slate-200/70 text-slate-500' : 'bg-[#dce6fb] text-[#1f3d6d]'}`}>
+                        <span className={`flex items-center px-4 text-sm ${isFormDisabled ? 'bg-slate-200/70 text-slate-600' : 'bg-[#dce6fb] text-[#1f3d6d]'}`}>
                           +62
                         </span>
                         <input
                           value={values[field.id] ?? ''}
-                          disabled={isClosed}
+                          disabled={isFormDisabled}
                           onChange={(e) => setValue(field.id, e.target.value.replace(/\D/g, ''))}
                           onBlur={() => markTouched(key)}
                           placeholder="Contoh: 81234567890"
-                          className="h-12 flex-1 px-4 text-sm outline-none bg-transparent"
+                          className="h-12 flex-1 px-4 text-sm outline-none bg-transparent text-slate-700"
                         />
                       </div>
-                      {fieldError[key] && (
+                      {!isFormDisabled && fieldError[key] && (
                         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
                           <AlertTriangle size={12} className="shrink-0" /> {fieldError[key]}
                         </p>
@@ -788,20 +979,23 @@ export default function FormPengajuanPage() {
                     key={field.id}
                     label={label}
                     value={values[field.id] ?? ''}
-                    disabled={isClosed}
+                    disabled={isFormDisabled}
                     onChange={(e) => setValue(field.id, e.target.value)}
                     onBlur={() => markTouched(key)}
                     placeholder={field.description || `Masukkan ${field.name}`}
-                    error={fieldError[key]}
+                    error={isFormDisabled ? '' : fieldError[key]}
                   />
                 )
               })}
             </div>
           </section>
+
           {/* SECTION DOKUMEN PERSYARATAN */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">Dokumen Persyaratan</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+                {isSuspended ? 'Dokumen Persyaratan • Hanya Lihat' : 'Dokumen Persyaratan'}
+              </h2>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 sm:p-6">
@@ -820,14 +1014,17 @@ export default function FormPengajuanPage() {
                   key={document.id}
                   document={document}
                   file={files[document.id]}
-                  error={fileErrors[document.id]}
+                  existingFile={existingFilesByDocId[document.id]}
+                  error={isFormDisabled ? '' : fileErrors[document.id]}
                   isClosed={isClosed}
+                  isSuspended={isSuspended}
                   onFileChange={setFile}
                   onErrorChange={setFileError}
                 />
               ))}
             </div>
           </section>
+
           {/* SECTION PAKTA INTEGRITAS */}
           <section className="rounded-2xl bg-white p-5 sm:p-7 shadow-sm">
             <div className="flex items-center gap-3">
@@ -839,31 +1036,31 @@ export default function FormPengajuanPage() {
 
             <label
               className={`mt-4 flex gap-3 rounded-2xl border p-4 sm:p-5 transition ${
-                isClosed
+                isFormDisabled
                   ? 'border-slate-100 bg-[#f8fafc] cursor-not-allowed'
                   : 'border-[#dbe1ef] bg-[#f0f3fc] cursor-pointer'
               }`}
             >
               <input
                 type="checkbox"
-                checked={integrityChecked}
-                disabled={isClosed}
+                checked={effectiveIntegrityChecked}
+                disabled={isFormDisabled}
                 onChange={(e) => setIntegrityChecked(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-40"
+                className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
               />
               <span
                 className={`text-xs sm:text-sm leading-6 ${
-                  isClosed ? 'text-slate-400 font-normal' : 'text-gray-700'
+                  isFormDisabled ? 'text-slate-500 font-normal' : 'text-gray-700'
                 }`}
               >
                 Saya menyatakan dengan sadar bahwa seluruh berkas dan data akademik yang diunggah
                 adalah{' '}
-                <strong className={isClosed ? 'font-semibold text-slate-500' : ''}>
+                <strong className={isFormDisabled ? 'font-semibold text-slate-600' : ''}>
                   benar, absah, dan sesuai dengan ketentuan DTEDI SV UGM.
                 </strong>{' '}
                 Saya memahami bahwa setelah diajukan, berkas akan langsung masuk ke tahap Verifikasi
                 Akademik DTEDI dan{' '}
-                <span className={isClosed ? 'text-red-400/80 font-normal' : 'font-semibold text-red-500'}>
+                <span className={isFormDisabled ? 'text-red-400 font-medium' : 'font-semibold text-red-500'}>
                   tidak dapat diubah atau ditarik kembali secara sepihak
                 </span>{' '}
                 tanpa persetujuan Akademik.
@@ -871,15 +1068,59 @@ export default function FormPengajuanPage() {
             </label>
           </section>
 
-          {submitError && (
+          {submitError && !isSuspended && (
             <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
               <AlertTriangle size={18} className="mt-0.5 shrink-0" />
               <span>{submitError}</span>
             </div>
           )}
+
           {/* SECTION FOOTER SUBMIT */}
           <section className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 sm:px-7 py-5">
-            {isClosed ? (
+            {isSuspended ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2E8F0] text-[#475569]">
+                    <Info size={16} strokeWidth={2.5} />
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-600">
+                    <p>Data dan dokumen lama sudah tersimpan.</p>
+                    <p className="text-slate-500">Anda belum dapat mengubah atau mengajukan ulang.</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled
+                  className="flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-[#94A3B8] px-7 text-sm font-semibold text-white cursor-not-allowed"
+                >
+                  <span>Sedang Skorsing</span>
+                  <Lock size={15} className="shrink-0" />
+                </button>
+              </>
+            ) : isPostSuspensionReady ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FEF3C7] text-[#855B14]">
+                    <Info size={16} strokeWidth={2.5} />
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-600">
+                    <p>Data dan dokumen lama tetap tersimpan.</p>
+                    <p className="text-slate-500">Tidak perlu mengisi atau mengunggah ulang.</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={submit}
+                  className="flex h-12 w-full sm:w-auto min-w-[240px] items-center justify-center gap-2.5 rounded-xl bg-[#03447E] px-7 text-sm font-semibold text-white shadow-sm transition hover:bg-[#063B69] cursor-pointer"
+                >
+                  <span>{submitting ? 'Mengirim pengajuan...' : 'Ajukan Ulang Yudisium'}</span>
+                  <Send size={16} className="rotate-45 shrink-0" />
+                </button>
+              </>
+            ) : isClosed ? (
               <>
                 <div className="flex items-center gap-3">
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#fef3c7] text-[#855b14]">
