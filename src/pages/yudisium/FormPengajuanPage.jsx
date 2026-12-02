@@ -449,6 +449,13 @@ function DocumentCard({
           </div>
         ) : activeFile ? (
           <>
+            {error && (
+              <p className="mb-2 flex items-start gap-1.5 text-xs font-medium leading-4 text-red-500">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                {error}
+              </p>
+            )}
+
             <div className="mb-2 rounded-lg border border-[#cfd7e6] bg-white px-3 py-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 size={18} className="shrink-0 text-[#16A34A]" />
@@ -657,7 +664,6 @@ export default function FormPengajuanPage() {
         subStatus === 'ready_resubmit')
   )
 
-  // Map berkas lama dari pengajuan sebelumnya (fieldValues maupun dokumen/files)
   const existingFilesByDocId = {}
   if (Array.isArray(normalizedSubmission?.fieldValues)) {
     normalizedSubmission.fieldValues.forEach((fv) => {
@@ -692,6 +698,7 @@ export default function FormPengajuanPage() {
     })
   }
 
+  const hasFileErrors = Object.values(fileErrors).some(Boolean)
   const isClosed = formClosed && !loading
   const isFormDisabled = isClosed || isSuspended
   const effectiveIntegrityChecked = isSuspended || isPostSuspensionReady ? true : integrityChecked
@@ -1016,6 +1023,7 @@ export default function FormPengajuanPage() {
                   file={files[document.id]}
                   existingFile={existingFilesByDocId[document.id]}
                   error={isFormDisabled ? '' : fileErrors[document.id]}
+                  disabled={Boolean(document.disabled)}
                   isClosed={isClosed}
                   isSuspended={isSuspended}
                   onFileChange={setFile}
@@ -1112,9 +1120,13 @@ export default function FormPengajuanPage() {
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || hasFileErrors}
                   onClick={submit}
-                  className="flex h-12 w-full sm:w-auto min-w-[240px] items-center justify-center gap-2.5 rounded-xl bg-[#03447E] px-7 text-sm font-semibold text-white shadow-sm transition hover:bg-[#063B69] cursor-pointer"
+                  className={`flex h-12 w-full sm:w-auto min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white shadow-sm transition ${
+                    submitting || hasFileErrors
+                      ? 'bg-[#8592a3] cursor-not-allowed'
+                      : 'bg-[#03447E] hover:bg-[#063B69] cursor-pointer'
+                  }`}
                 >
                   <span>{submitting ? 'Mengirim pengajuan...' : 'Ajukan Ulang Yudisium'}</span>
                   <Send size={16} className="rotate-45 shrink-0" />

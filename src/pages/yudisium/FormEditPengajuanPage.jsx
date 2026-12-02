@@ -1,5 +1,5 @@
 import { useState, Fragment } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import {
   Home,
   FileText,
@@ -17,7 +17,9 @@ import {
   BadgeCheck,
   Gavel,
   Info,
+  Lock,
   Send,
+  ArrowLeft,
   Menu,
   X,
   Loader2,
@@ -140,7 +142,7 @@ function Sidebar({ isOpen, onClose }) {
   )
 }
 
-function Header({ onOpenSidebar, user }) {
+function Header({ onOpenSidebar, user, isViewOnly }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
 
@@ -182,8 +184,12 @@ function Header({ onOpenSidebar, user }) {
           <Menu size={24} />
         </button>
         <div>
-          <h1 className="text-xl lg:text-[28px] font-bold leading-tight text-gray-950">Pengajuan Yudisium</h1>
-          <p className="hidden sm:block mt-0.5 text-xs lg:text-sm text-gray-500">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
+          <h1 className="text-xl lg:text-[28px] font-bold leading-tight text-gray-950">
+            {isViewOnly ? 'Detail Pengajuan Yudisium' : 'Pengajuan Yudisium'}
+          </h1>
+          <p className="hidden sm:block mt-0.5 text-xs lg:text-sm text-gray-500">
+            Sistem Informasi Yudisium Terpadu DTEDI SV UGM
+          </p>
         </div>
       </div>
 
@@ -273,7 +279,7 @@ function Header({ onOpenSidebar, user }) {
   )
 }
 
-function DocumentCard({ document, file, error, disabled, onFileChange, onErrorChange }) {
+function DocumentCard({ document, file, error, disabled, readOnly, onFileChange, onErrorChange }) {
   const validateFile = (selectedFile) => {
     if (!selectedFile) return
 
@@ -329,13 +335,13 @@ function DocumentCard({ document, file, error, disabled, onFileChange, onErrorCh
   return (
     <div
       className={`flex min-h-[322px] flex-col rounded-2xl border p-5 ${
-        error ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
+        error && !readOnly ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
       }`}
     >
       <div className="flex items-start gap-3">
         <div
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
-            error ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
+            error && !readOnly ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
           }`}
         >
           {String(document.no ?? document.id).padStart(2, '0')}
@@ -378,19 +384,21 @@ function DocumentCard({ document, file, error, disabled, onFileChange, onErrorCh
             </div>
 
             <div className="flex gap-2">
-              <label className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#b52f26] text-xs font-semibold text-white hover:bg-[#9f2921]">
-                <FileUp size={14} className="shrink-0" />
-                Ganti
-                <input
-                  type="file"
-                  className="hidden"
-                  accept={document.accept}
-                  onChange={(event) => {
-                    validateFile(event.target.files?.[0])
-                    event.target.value = ''
-                  }}
-                />
-              </label>
+              {!readOnly && (
+                <label className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#b52f26] text-xs font-semibold text-white hover:bg-[#9f2921]">
+                  <FileUp size={14} className="shrink-0" />
+                  Ganti
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept={document.accept}
+                    onChange={(event) => {
+                      validateFile(event.target.files?.[0])
+                      event.target.value = ''
+                    }}
+                  />
+                </label>
+              )}
 
               <button
                 type="button"
@@ -402,6 +410,10 @@ function DocumentCard({ document, file, error, disabled, onFileChange, onErrorCh
               </button>
             </div>
           </>
+        ) : readOnly ? (
+          <div className="flex h-9 w-full items-center justify-center rounded-lg border border-[#cfd7e6] bg-white/70 px-3 text-xs font-medium text-[#64748B]">
+            Tidak Ada Berkas Diunggah
+          </div>
         ) : (
           <>
             {error && (
@@ -436,7 +448,7 @@ function DocumentCard({ document, file, error, disabled, onFileChange, onErrorCh
   )
 }
 
-function TextField({ label, value, onChange, placeholder, error, onBlur }) {
+function TextField({ label, value, onChange, placeholder, error, onBlur, disabled }) {
   return (
     <div>
       <label className="mb-2 block text-sm font-semibold">{label}</label>
@@ -444,12 +456,17 @@ function TextField({ label, value, onChange, placeholder, error, onBlur }) {
         value={value}
         onChange={onChange}
         onBlur={onBlur}
+        disabled={disabled}
         placeholder={placeholder}
         className={`h-12 w-full rounded-xl border px-4 text-sm outline-none transition ${
-          error ? 'border-red-400' : 'border-gray-300 focus:border-[#1f3d6d]'
+          disabled
+            ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+            : error
+              ? 'border-red-400'
+              : 'border-gray-300 focus:border-[#1f3d6d]'
         }`}
       />
-      {error && (
+      {error && !disabled && (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
           <AlertTriangle size={12} className="shrink-0" />
           {error}
@@ -459,7 +476,7 @@ function TextField({ label, value, onChange, placeholder, error, onBlur }) {
   )
 }
 
-function SelectField({ label, value, onChange, onBlur, error, placeholder, options }) {
+function SelectField({ label, value, onChange, onBlur, error, placeholder, options, disabled }) {
   return (
     <div>
       <label className="mb-2 block text-sm font-semibold">{label}</label>
@@ -468,8 +485,13 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           value={value}
           onChange={onChange}
           onBlur={onBlur}
-          className={`h-12 w-full appearance-none rounded-xl border px-4 pr-11 text-sm text-gray-700 outline-none transition ${
-            error ? 'border-red-400' : 'border-gray-300 focus:border-[#1f3d6d]'
+          disabled={disabled}
+          className={`h-12 w-full appearance-none rounded-xl border px-4 pr-11 text-sm outline-none transition ${
+            disabled
+              ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+              : error
+                ? 'border-red-400 text-gray-700'
+                : 'border-gray-300 text-gray-700 focus:border-[#1f3d6d]'
           }`}
         >
           <option value="">{placeholder}</option>
@@ -488,7 +510,7 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-500"
         />
       </div>
-      {error && (
+      {error && !disabled && (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
           <AlertTriangle size={12} className="shrink-0" />
           {error}
@@ -500,9 +522,10 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
 
 export default function FormEditPengajuanPage() {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const isViewOnly = pathname.endsWith('/view')
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  // Data pengajuan lama (GET /pengajuan/me) + definisi form dimuat dari API lewat hook ini; simpan = PUT /pengajuan
   const {
     user,
     loading,
@@ -533,50 +556,69 @@ export default function FormEditPengajuanPage() {
     submit,
   } = useYudisiumForm('edit')
 
+  const isReadOnly = isViewOnly || Boolean(editBlocked)
+
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <Header onOpenSidebar={() => setSidebarOpen(true)} user={user} />
+      <Header onOpenSidebar={() => setSidebarOpen(true)} user={user} isViewOnly={isViewOnly} />
 
       <main className="ml-0 lg:ml-[272px] pt-[88px]">
         <div className="mx-auto max-w-[1090px] px-4 sm:px-7 py-6 sm:py-8 space-y-6">
           
           {/* ========================================================= */}
-          {/* SECTION HEADER FORMULIR & BANNER REVISI                   */}
+          {/* SECTION HEADER FORMULIR & BANNER STATUS                   */}
           {/* ========================================================= */}
           <section className="space-y-4">
             <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
-              <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Formulir Pengajuan Yudisium</h2>
+              <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">
+                {isViewOnly ? 'Detail Berkas & Data Pengajuan Yudisium' : 'Formulir Pengajuan Yudisium'}
+              </h2>
               <p className="mt-2 text-xs sm:text-sm text-gray-500">
-                Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk
-                melakukan pengajuan yudisium
+                {isViewOnly
+                  ? 'Tinjau kembali identitas diri, data akademik, serta berkas persyaratan yang telah Anda ajukan'
+                  : 'Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk melakukan pengajuan yudisium'}
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-start gap-4 rounded-2xl border border-[#fef08a] bg-[#fffdf0] p-5 sm:p-6 shadow-xs">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#78350f] text-white">
-                <AlertTriangle size={20} />
-              </div>
-              <div>
-                <h4 className="text-sm sm:text-base font-bold text-gray-900">
-                  {editBlocked
-                    ? 'Pengajuan Sudah Diproses dan Tidak Dapat Diubah'
-                    : 'Perbarui Pengajuan Yudisium Anda'}
-                </h4>
-                <div className="mt-1 text-xs sm:text-sm text-gray-700 leading-relaxed">
-                  {/* TODO: endpoint belum ada — catatan pengembalian dari staf akademik belum tersedia di API;
-                      yang ditampilkan adalah catatan pada data pengajuan bila server mengirimkannya. */}
-                  <p className="font-normal text-gray-600">
-                    {editBlocked
-                      ? 'Staf akademik sudah mulai memproses pengajuan Anda, sehingga data dan berkas tidak bisa diubah lagi.'
-                      : 'Perubahan hanya dapat disimpan selama staf akademik belum mulai memproses pengajuan Anda.'}
+            {isViewOnly ? (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
+                  <Eye size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-gray-900">
+                    Mode Hanya Lihat (Read-Only)
+                  </h4>
+                  <p className="mt-0.5 text-xs sm:text-sm text-gray-600 leading-relaxed">
+                    Data dan dokumen di bawah ini merupakan salinan pengajuan yudisium Anda yang tersimpan di sistem.
                   </p>
-                  {pengajuan?.catatan && (
-                    <p className="mt-0.5 font-normal text-gray-600">{pengajuan.catatan}</p>
-                  )}
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row items-start gap-4 rounded-2xl border border-[#fef08a] bg-[#fffdf0] p-5 sm:p-6 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#78350f] text-white">
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-gray-900">
+                    {editBlocked
+                      ? 'Pengajuan Sudah Diproses dan Tidak Dapat Diubah'
+                      : 'Perbarui Pengajuan Yudisium Anda'}
+                  </h4>
+                  <div className="mt-1 text-xs sm:text-sm text-gray-700 leading-relaxed">
+                    <p className="font-normal text-gray-600">
+                      {editBlocked
+                        ? 'Staf akademik sudah mulai memproses pengajuan Anda, sehingga data dan berkas tidak bisa diubah lagi.'
+                        : 'Perubahan hanya dapat disimpan selama staf akademik belum mulai memproses pengajuan Anda.'}
+                    </p>
+                    {pengajuan?.catatan && (
+                      <p className="mt-0.5 font-normal text-gray-600">{pengajuan.catatan}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {loadError && (
@@ -705,13 +747,16 @@ export default function FormEditPengajuanPage() {
           {/* ========================================================= */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">Identitas Diri</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+                {isReadOnly ? 'Identitas Diri • Hanya Lihat' : 'Identitas Diri'}
+              </h2>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-5 sm:p-8">
               <TextField
                 label="1. Nama Lengkap (Sesuai KTP/Ijazah/Akta)"
                 value={profile.name}
+                disabled={isReadOnly}
                 onChange={(e) => setProfileField('name', e.target.value)}
                 onBlur={() => markTouched('name')}
                 placeholder="Masukkan nama lengkap sesuai KTP/Ijazah/Akta"
@@ -720,6 +765,7 @@ export default function FormEditPengajuanPage() {
               <TextField
                 label="2. Nomor Induk Mahasiswa (NIM)"
                 value={profile.nim}
+                disabled={isReadOnly}
                 onChange={(e) => setProfileField('nim', e.target.value)}
                 onBlur={() => markTouched('nim')}
                 placeholder="Contoh: 21/478812/SV/18301"
@@ -728,6 +774,7 @@ export default function FormEditPengajuanPage() {
               <SelectField
                 label="3. Program Studi"
                 value={profile.prodiId}
+                disabled={isReadOnly || changingProdi}
                 onChange={(e) => changeProdi(e.target.value)}
                 onBlur={() => markTouched('prodi')}
                 error={fieldError.prodi}
@@ -735,10 +782,7 @@ export default function FormEditPengajuanPage() {
                 options={prodiOptions}
               />
 
-              {/* Field identitas tambahan mengikuti form dari admin (dosen pembimbing, WhatsApp, link video, dst.).
-                  TODO: endpoint belum ada — daftar dosen pembimbing belum tersedia di API, sehingga
-                  "Dosen Pembimbing" tampil sebagai isian teks bila field-nya ada di form. */}
-              {changingProdi && (
+              {changingProdi && !isReadOnly && (
                 <p className="md:col-span-2 flex items-center gap-2 text-xs text-gray-500">
                   <Loader2 size={14} className="animate-spin" /> Menyesuaikan form dengan program studi...
                 </p>
@@ -753,19 +797,26 @@ export default function FormEditPengajuanPage() {
                       <label className="mb-2 block text-sm font-semibold">{label}</label>
                       <div
                         className={`flex overflow-hidden rounded-xl border ${
-                          fieldError[key] ? 'border-red-400' : 'border-gray-300'
+                          isReadOnly
+                            ? 'border-slate-200 bg-[#f8fafc]'
+                            : fieldError[key]
+                              ? 'border-red-400'
+                              : 'border-gray-300'
                         }`}
                       >
-                        <span className="flex items-center bg-[#dce6fb] px-4 text-sm text-[#1f3d6d]">+62</span>
+                        <span className={`flex items-center px-4 text-sm ${isReadOnly ? 'bg-slate-200/70 text-slate-600' : 'bg-[#dce6fb] text-[#1f3d6d]'}`}>
+                          +62
+                        </span>
                         <input
                           value={values[field.id] ?? ''}
+                          disabled={isReadOnly}
                           onChange={(e) => setValue(field.id, e.target.value.replace(/\D/g, ''))}
                           onBlur={() => markTouched(key)}
                           placeholder="Contoh: 81234567890"
-                          className="h-12 flex-1 px-4 text-sm outline-none bg-transparent"
+                          className="h-12 flex-1 px-4 text-sm outline-none bg-transparent text-slate-700 disabled:cursor-not-allowed"
                         />
                       </div>
-                      {fieldError[key] && (
+                      {fieldError[key] && !isReadOnly && (
                         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
                           <AlertTriangle size={12} className="shrink-0" /> {fieldError[key]}
                         </p>
@@ -779,6 +830,7 @@ export default function FormEditPengajuanPage() {
                     key={field.id}
                     label={label}
                     value={values[field.id] ?? ''}
+                    disabled={isReadOnly}
                     onChange={(e) => setValue(field.id, e.target.value)}
                     onBlur={() => markTouched(key)}
                     placeholder={field.description || `Masukkan ${field.name}`}
@@ -794,7 +846,9 @@ export default function FormEditPengajuanPage() {
           {/* ========================================================= */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">Dokumen Persyaratan</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+                {isReadOnly ? 'Dokumen Persyaratan • Hanya Lihat' : 'Dokumen Persyaratan'}
+              </h2>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 sm:p-6">
@@ -812,6 +866,8 @@ export default function FormEditPengajuanPage() {
                   document={document}
                   file={files[document.id]}
                   error={fileErrors[document.id]}
+                  disabled={Boolean(document.disabled)}
+                  readOnly={isReadOnly}
                   onFileChange={setFile}
                   onErrorChange={setFileError}
                 />
@@ -830,14 +886,21 @@ export default function FormEditPengajuanPage() {
               <h2 className="font-bold text-[#172f55] text-base sm:text-lg">Pakta Integritas Mahasiswa Yudisium DTEDI</h2>
             </div>
 
-            <label className="mt-4 flex cursor-pointer gap-3 rounded-2xl border border-[#dbe1ef] bg-[#f0f3fc] p-4 sm:p-5">
+            <label
+              className={`mt-4 flex gap-3 rounded-2xl border p-4 sm:p-5 ${
+                isReadOnly
+                  ? 'border-slate-100 bg-[#f8fafc] cursor-not-allowed'
+                  : 'border-[#dbe1ef] bg-[#f0f3fc] cursor-pointer'
+              }`}
+            >
               <input
                 type="checkbox"
-                checked={integrityChecked}
+                checked={isReadOnly ? true : integrityChecked}
+                disabled={isReadOnly}
                 onChange={(e) => setIntegrityChecked(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d]"
+                className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
               />
-              <span className="text-xs sm:text-sm leading-6 text-gray-700">
+              <span className={`text-xs sm:text-sm leading-6 ${isReadOnly ? 'text-slate-500' : 'text-gray-700'}`}>
                 Saya menyatakan dengan sadar bahwa seluruh berkas dan data akademik yang diunggah
                 adalah{' '}
                 <strong>benar, absah, dan sesuai dengan ketentuan DTEDI SV UGM.</strong> Saya
@@ -852,50 +915,95 @@ export default function FormEditPengajuanPage() {
           </section>
 
           {/* ========================================================= */}
-          {submitError && (
+          {submitError && !isReadOnly && (
             <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
               <AlertTriangle size={18} className="mt-0.5 shrink-0" />
               <span>{submitError}</span>
             </div>
           )}
-          {/* SECTION FOOTER SUBMIT */}
+
+          {/* SECTION FOOTER SUBMIT / KEMBALI                           */}
           {/* ========================================================= */}
           <section className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 sm:px-7 py-5">
-            <div className="flex max-w-[620px] items-center gap-3.5">
-              {footerState === 'error' ? (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f7ece9] text-[#a04638]">
-                  <AlertTriangle size={18} strokeWidth={2.2} />
+            {isViewOnly ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eef4ff] text-[#173b6d]">
+                    <Info size={18} strokeWidth={2.2} />
+                  </div>
+                  <p className="text-xs sm:text-sm text-gray-600">
+                    Anda sedang melihat salinan pengajuan yudisium dalam mode hanya baca.
+                  </p>
                 </div>
-              ) : (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#fff2ca] text-[#8a6b00]">
-                  <Info size={18} strokeWidth={2.2} />
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/pengajuan-yudisium/tracking')}
+                  className="flex h-12 w-full sm:w-auto min-w-[220px] items-center justify-center gap-2.5 rounded-xl bg-[#142f57] px-7 text-sm font-semibold text-white hover:bg-[#102647] cursor-pointer shadow-sm transition"
+                >
+                  <ArrowLeft size={17} className="shrink-0" />
+                  <span>Kembali ke Pelacakan</span>
+                </button>
+              </>
+            ) : editBlocked ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e2e8f0] text-[#475569]">
+                    <Lock size={17} strokeWidth={2.2} />
+                  </div>
+                  <p className="text-xs sm:text-sm text-gray-600">
+                    Pengajuan sudah diproses oleh akademik dan tidak dapat diubah lagi.
+                  </p>
                 </div>
-              )}
 
-              <p
-                className={`text-xs sm:text-sm leading-relaxed ${
-                  footerState === 'error' ? 'font-semibold text-[#9e3a2b]' : 'font text-gray-600'
-                }`}
-              >
-                {footerState === 'error'
-                  ? 'Lengkapi semua field dan dokumen yang ditandatai merah sebelum mengirimkan permohonan yudisium.'
-                  : 'Pastikan Anda telah memeriksa kesesuaian berkas sebelum mengirimkan permohonan yudisium.'}
-              </p>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/pengajuan-yudisium/tracking')}
+                  className="flex h-12 w-full sm:w-auto min-w-[220px] items-center justify-center gap-2.5 rounded-xl bg-[#142f57] px-7 text-sm font-semibold text-white hover:bg-[#102647] cursor-pointer shadow-sm transition"
+                >
+                  <ArrowLeft size={17} className="shrink-0" />
+                  <span>Kembali ke Pelacakan</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="flex max-w-[620px] items-center gap-3.5">
+                  {footerState === 'error' ? (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f7ece9] text-[#a04638]">
+                      <AlertTriangle size={18} strokeWidth={2.2} />
+                    </div>
+                  ) : (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#fff2ca] text-[#8a6b00]">
+                      <Info size={18} strokeWidth={2.2} />
+                    </div>
+                  )}
 
-            <button
-              type="button"
-              disabled={!canSubmit}
-              onClick={submit}
-              className={`flex h-12 w-full sm:w-auto min-w-[260px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold transition ${
-                canSubmit
-                  ? 'bg-[#142f57] text-white hover:bg-[#102647] cursor-pointer shadow-sm'
-                  : 'bg-[#8592a3] text-white cursor-not-allowed'
-              }`}
-            >
-              <span>{submitting ? 'Menyimpan perubahan...' : 'Kirim Perbaikan Yudisium'}</span>
-              <Send size={17} className="rotate-45 shrink-0" />
-            </button>
+                  <p
+                    className={`text-xs sm:text-sm leading-relaxed ${
+                      footerState === 'error' ? 'font-semibold text-[#9e3a2b]' : 'font text-gray-600'
+                    }`}
+                  >
+                    {footerState === 'error'
+                      ? 'Lengkapi semua field dan dokumen yang ditandatai merah sebelum mengirimkan permohonan yudisium.'
+                      : 'Pastikan Anda telah memeriksa kesesuaian berkas sebelum mengirimkan permohonan yudisium.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canSubmit}
+                  onClick={submit}
+                  className={`flex h-12 w-full sm:w-auto min-w-[260px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold transition ${
+                    canSubmit
+                      ? 'bg-[#142f57] text-white hover:bg-[#102647] cursor-pointer shadow-sm'
+                      : 'bg-[#8592a3] text-white cursor-not-allowed'
+                  }`}
+                >
+                  <span>{submitting ? 'Menyimpan perubahan...' : 'Kirim Perbaikan Yudisium'}</span>
+                  <Send size={17} className="rotate-45 shrink-0" />
+                </button>
+              </>
+            )}
           </section>
 
         </div>
