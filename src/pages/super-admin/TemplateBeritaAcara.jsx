@@ -24,7 +24,7 @@ import {
   listProgramStudi,
   getBeritaAcaraTemplate,
   updateBeritaAcaraTemplate
-} from '../../services/adminApi'
+} from '../../services/adminAPI'
 
 // ==========================================
 // PROFILE AVATAR & DROPDOWN

@@ -40,7 +40,7 @@ import {
   updateBeritaAcaraMeta,
   previewBeritaAcara,
   exportBeritaAcara,
-} from '../../services/adminApi'
+} from '../../services/adminAPI'
 import { normalizePengajuan, normalizeProdi, formatDate } from '../../services/normalize'
 
 const PAGE_SIZE = 10

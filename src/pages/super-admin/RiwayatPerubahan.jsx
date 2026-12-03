@@ -22,7 +22,7 @@ import {
 import Sidebar from '../../components/Sidebar'
 import { getUser, clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
-import { listPengajuanStaf } from '../../services/adminApi'
+import { listPengajuanStaf } from '../../services/adminAPI'
 import {
   CHANGE_TYPES,
   MODULES,

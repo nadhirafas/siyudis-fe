@@ -32,7 +32,7 @@ import {
   createUser,
   updateUser,
   listRiwayat,
-} from '../../services/adminApi'
+} from '../../services/adminAPI'
 
 // ==========================================
 // PROFILE AVATAR & DROPDOWN

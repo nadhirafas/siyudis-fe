@@ -16,7 +16,7 @@ import {
 import Sidebar from '../../components/Sidebar'
 import { getUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
-import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminApi'
+import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminAPI'
 import { normalizePengajuan, normalizeProdi } from '../../services/normalize'
 
 const VERIFY_STATUSES = ['submitted', 'checking_akademik', 'student_revision_requested']

@@ -42,7 +42,7 @@ import {
   listForms,
   createEvent,
   updateEvent,
-} from '../../services/adminApi'
+} from '../../services/adminAPI'
 import {
   normalizePengajuan,
   normalizeProdi,

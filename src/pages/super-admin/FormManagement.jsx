@@ -30,7 +30,7 @@ import {
   updateField,
   deleteField,
   listProgramStudi
-} from '../../services/adminApi'
+} from '../../services/adminAPI'
 
 // ==========================================
 // 1. PROFILE AVATAR & DROPDOWN
