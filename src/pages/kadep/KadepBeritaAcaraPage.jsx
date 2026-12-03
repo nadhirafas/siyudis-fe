@@ -102,12 +102,23 @@ function formatDateIndo(dateString) {
 
 function mapPengajuanStudents(pengajuanList = []) {
   return pengajuanList.map((p, idx) => {
-    const nama = p.user?.name || p.nama_mahasiswa || `Mahasiswa ${idx + 1}`
-    const nim = p.user?.nim || p.nim || p.data_berita_acara?.nim || '-'
+    const nama =
+      p.user?.name ||
+      p.mahasiswa?.name ||
+      p.nama ||
+      p.nama_mahasiswa ||
+      `Mahasiswa ${idx + 1}`
+    const nim =
+      p.user?.nim ||
+      p.mahasiswa?.nim ||
+      p.nim ||
+      p.data_berita_acara?.nim ||
+      '-'
     const predikat =
       p.data_berita_acara?.predikat_kelulusan ||
       p.data_berita_acara?.predikat ||
       p.predikat_kelulusan ||
+      p.predikat ||
       '-'
 
     return {
@@ -362,26 +373,21 @@ export default function KadepBeritaAcaraPage() {
   const userDisplayName = storedUser?.name || 'Kadep TEDI'
   const userEmail = storedUser?.email || 'kadep_tedi@mail.ugm.ac.id'
 
-  // State Prodi Terpilih & Data Seluruh Prodi
   const [selectedProdiCode, setSelectedProdiCode] = useState('TRPL')
   const [prodiMap, setProdiMap] = useState(() => createEmptyProdiMap())
 
-  // Detail Active Draft & Preview HTML dari Server
   const [activeDraftDetail, setActiveDraftDetail] = useState(null)
   const [activePreviewHtml, setActivePreviewHtml] = useState('')
   const [loadingDetail, setLoadingDetail] = useState(false)
 
-  // Tab & Search States
-  const [activeTab, setActiveTab] = useState('aktif') // 'aktif' | 'histori'
+  const [activeTab, setActiveTab] = useState('aktif')
   const [searchActive, setSearchActive] = useState('')
   const [searchHistory, setSearchHistory] = useState('')
 
-  // Loading & Action States
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
 
-  // Modal States
   const [returnModalOpen, setReturnModalOpen] = useState(false)
   const [returnNote, setReturnNote] = useState('')
   const [approveModalOpen, setApproveModalOpen] = useState(false)
@@ -399,7 +405,6 @@ export default function KadepBeritaAcaraPage() {
     setTimeout(() => setToastMessage(null), 4000)
   }
 
-  // Muat detail mahasiswa & pratinjau HTML untuk draft aktif prodi terpilih
   const loadActiveDraftDetail = useCallback(async (baId) => {
     if (!baId) {
       setActiveDraftDetail(null)
@@ -436,16 +441,16 @@ export default function KadepBeritaAcaraPage() {
     }
   }, [])
 
-  // Muat seluruh status Berita Acara 4 prodi dari server
   const fetchAllProdiStatus = useCallback(async () => {
     setLoading(true)
     setErrorBanner(null)
 
     try {
-      const [profileRes, prodiRes, approvedKaprodiRes, completedRes] = await Promise.all([
+      const [profileRes, prodiRes, approvedKaprodiRes, approvedManitRes, completedRes] = await Promise.all([
         getMyProfile().catch(() => null),
         getProgramStudiList().catch(() => null),
-        getBeritaAcaraList('kadep', { status: 'approved_kaprodi', limit: 100 }),
+        getBeritaAcaraList('kadep', { status: 'approved_kaprodi', limit: 100 }).catch(() => null),
+        getBeritaAcaraList('kadep', { status: 'approved_manit', limit: 100 }).catch(() => null),
         getBeritaAcaraList('kadep', { status: 'completed', limit: 100 }).catch(() => null),
       ])
 
@@ -456,7 +461,6 @@ export default function KadepBeritaAcaraPage() {
 
       const nextMap = createEmptyProdiMap()
 
-      // Perbarui nama lengkap prodi dari master data jika tersedia
       const prodiList = prodiRes?.data || []
       if (Array.isArray(prodiList)) {
         prodiList.forEach((p) => {
@@ -468,23 +472,25 @@ export default function KadepBeritaAcaraPage() {
       }
 
       const approvedKaprodiItems = approvedKaprodiRes?.data?.data || approvedKaprodiRes?.data || []
+      const approvedManitItems = approvedManitRes?.data?.data || approvedManitRes?.data || []
       const completedItems = completedRes?.data?.data || completedRes?.data || []
-      const allItems = [...approvedKaprodiItems, ...completedItems]
+      const allItems = [...approvedKaprodiItems, ...approvedManitItems, ...completedItems]
 
       PRODI_ORDER.forEach((code) => {
         const prodiItems = allItems.filter((item) => resolveProdiCode(item) === code)
 
-        // Pending di Kadep = status approved_kaprodi dan Manit sudah approve (approved_manit_at != null), Kadep belum approve
+        // Pending di Kadep = status approved_manit, ATAU approved_kaprodi yang sudah di-approve Manit dan belum di-approve Kadep
         const pendingItem = prodiItems.find(
           (item) =>
-            item.status === 'approved_kaprodi' &&
-            item.approved_manit_at !== null &&
-            item.approved_kadep_at === null
+            (item.status === 'approved_manit' && !item.approved_kadep_at) ||
+            (item.status === 'approved_kaprodi' &&
+              Boolean(item.approved_manit_at) &&
+              !item.approved_kadep_at)
         )
 
-        // History di Kadep = status completed (atau approved_kadep_at != null)
+        // History di Kadep = status completed atau sudah memiliki approved_kadep_at
         const approvedHistory = prodiItems
-          .filter((item) => item.status === 'completed' || item.approved_kadep_at !== null)
+          .filter((item) => item.status === 'completed' || Boolean(item.approved_kadep_at))
           .sort(
             (a, b) =>
               new Date(b.approved_kadep_at || b.updated_at || 0) -
@@ -518,7 +524,6 @@ export default function KadepBeritaAcaraPage() {
 
       setProdiMap(nextMap)
 
-      // Pilih otomatis prodi pertama yang berstatus 'pending' jika prodi aktif saat ini tidak pending
       const targetCode =
         nextMap[selectedProdiCode]?.status === 'pending'
           ? selectedProdiCode
@@ -538,7 +543,6 @@ export default function KadepBeritaAcaraPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Handler Pilih Kartu Prodi
   const handleSelectProdi = async (code) => {
     setSelectedProdiCode(code)
     setSearchActive('')
@@ -584,7 +588,6 @@ export default function KadepBeritaAcaraPage() {
     }
   }
 
-  // Handler Setujui & Tanda Tangani Final Kadep
   const handleConfirmApprove = async () => {
     if (!activeDraftDetail) return
 
@@ -656,7 +659,6 @@ export default function KadepBeritaAcaraPage() {
       <main className="ml-0 lg:ml-[272px] pt-[88px]">
         <div className="mx-auto max-w-[1090px] px-4 sm:px-7 py-6 sm:py-8 space-y-6">
 
-          {/* TOAST NOTIFIKASI */}
           {toastMessage && (
             <div className="flex items-center justify-between rounded-2xl bg-emerald-50 border border-emerald-300 px-5 py-3.5 text-xs sm:text-sm font-semibold text-emerald-900 shadow-xs">
               <span>{toastMessage}</span>
@@ -670,7 +672,6 @@ export default function KadepBeritaAcaraPage() {
             </div>
           )}
 
-          {/* ERROR BANNER */}
           {errorBanner && (
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FDF2F2] border border-[#F5C6CB] px-5 py-3.5 text-xs sm:text-sm font-semibold text-[#7A2619] shadow-xs">
               <div className="flex items-center gap-2.5">
@@ -683,7 +684,6 @@ export default function KadepBeritaAcaraPage() {
             </div>
           )}
 
-          {/* HEADER CARD PERSETUJUAN YUDISIUM */}
           <div className="rounded-2xl bg-white p-6 sm:p-7 shadow-2xs border border-slate-100">
             <h2 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
               Persetujuan Yudisium
@@ -693,7 +693,6 @@ export default function KadepBeritaAcaraPage() {
             </p>
           </div>
 
-          {/* STATUS BERITA ACARA PROGRAM STUDI (4 KARTU PRODI) */}
           <div className="rounded-2xl bg-white p-6 sm:p-7 shadow-2xs border border-slate-100 space-y-5">
             <div>
               <h3 className="text-sm sm:text-base font-bold text-gray-900">
@@ -879,7 +878,6 @@ export default function KadepBeritaAcaraPage() {
             <>
               {activeTab === 'aktif' && (
                 <>
-                  {/* KONDISI A: BERITA ACARA PRODI SUDAH DISAHKAN KADEP */}
                   {currentProdi.status === 'approved' && (
                     <div className="rounded-2xl bg-white p-10 sm:p-14 shadow-2xs border border-slate-100 flex flex-col items-center justify-center text-center">
                       <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-[#ECFDF5] border-[1.5px] border-[#A7F3D0] text-[#15803D]">
@@ -903,7 +901,6 @@ export default function KadepBeritaAcaraPage() {
                     </div>
                   )}
 
-                  {/* KONDISI B: BELUM DITERUSKAN MANIT */}
                   {currentProdi.status === 'unsubmitted' && (
                     <div className="rounded-2xl bg-white p-10 sm:p-14 shadow-2xs border border-slate-100 flex flex-col items-center justify-center text-center">
                       <EmptyStateDoubleLayerIcon />
@@ -917,10 +914,8 @@ export default function KadepBeritaAcaraPage() {
                     </div>
                   )}
 
-                  {/* KONDISI C: MENUNGGU PENGESAHAN AKHIR KADEP */}
                   {currentProdi.status === 'pending' && activeDraftDetail && (
                     <div className="space-y-6">
-                      {/* 1. CARD DAFTAR MAHASISWA YUDISIUM */}
                       <div className="rounded-2xl bg-white p-6 sm:p-7 shadow-2xs border border-slate-100 space-y-5">
                         <div>
                           <h3 className="text-base sm:text-lg font-bold text-gray-900">
@@ -931,7 +926,6 @@ export default function KadepBeritaAcaraPage() {
                           </p>
                         </div>
 
-                        {/* SEARCH BAR */}
                         <div className="relative">
                           <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
                           <input
@@ -943,7 +937,6 @@ export default function KadepBeritaAcaraPage() {
                           />
                         </div>
 
-                        {/* Tabel Mahasiswa */}
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
@@ -976,7 +969,6 @@ export default function KadepBeritaAcaraPage() {
                           </table>
                         </div>
 
-                        {/* Footer Tabel */}
                         <div className="flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
                           <span>Menampilkan {filteredStudents.length} mahasiswa</span>
                           <div className="inline-flex items-center gap-1.5">
@@ -999,7 +991,6 @@ export default function KadepBeritaAcaraPage() {
                         </div>
                       </div>
 
-                      {/* CARD PRATINJAU DOKUMEN BERITA ACARA */}
                       <div className="rounded-2xl bg-white p-6 sm:p-7 shadow-2xs border border-slate-100 space-y-5">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                           <div className="flex items-center gap-3">

@@ -90,12 +90,23 @@ function formatDateIndo(dateString) {
 
 function mapPengajuanStudents(pengajuanList = []) {
   return pengajuanList.map((p, idx) => {
-    const nama = p.user?.name || p.nama_mahasiswa || `Mahasiswa ${idx + 1}`
-    const nim = p.user?.nim || p.nim || p.data_berita_acara?.nim || '-'
+    const nama =
+      p.user?.name ||
+      p.mahasiswa?.name ||
+      p.nama ||
+      p.nama_mahasiswa ||
+      `Mahasiswa ${idx + 1}`
+    const nim =
+      p.user?.nim ||
+      p.mahasiswa?.nim ||
+      p.nim ||
+      p.data_berita_acara?.nim ||
+      '-'
     const predikat =
       p.data_berita_acara?.predikat_kelulusan ||
       p.data_berita_acara?.predikat ||
       p.predikat_kelulusan ||
+      p.predikat ||
       '-'
 
     return {
@@ -328,12 +339,10 @@ export default function KaprodiBeritaAcaraPage() {
   const userDisplayName = storedUser?.name || `Kaprodi ${prodiCode}`
   const userEmail = storedUser?.email || `${prodiCode.toLowerCase()}_kaprodi@mail.ugm.ac.id`
 
-  // Tab & Search States
-  const [activeTab, setActiveTab] = useState('aktif') // 'aktif' | 'histori'
+  const [activeTab, setActiveTab] = useState('aktif')
   const [searchActive, setSearchActive] = useState('')
   const [searchHistory, setSearchHistory] = useState('')
 
-  // Data States dari Backend
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
@@ -348,7 +357,6 @@ export default function KaprodiBeritaAcaraPage() {
   const [historyPreviewHtml, setHistoryPreviewHtml] = useState('')
   const [loadingHistoryPreview, setLoadingHistoryPreview] = useState(false)
 
-  // Modal & Alert States
   const [returnModalOpen, setReturnModalOpen] = useState(false)
   const [returnNote, setReturnNote] = useState('')
   const [approveModalOpen, setApproveModalOpen] = useState(false)
@@ -360,7 +368,6 @@ export default function KaprodiBeritaAcaraPage() {
     setTimeout(() => setToastMessage(null), 4000)
   }
 
-  // Muat detail & preview HTML untuk draft aktif tertentu
   const loadDraftDetailAndPreview = useCallback(async (baId) => {
     if (!baId) {
       setActiveDraftDetail(null)
@@ -394,23 +401,21 @@ export default function KaprodiBeritaAcaraPage() {
     }
   }, [])
 
-  // Muat seluruh data antrean aktif & histori dari backend
   const fetchAllData = useCallback(async (showToastOnDone = false) => {
     setLoading(true)
     setErrorBanner(null)
 
     try {
-      // Sinkronkan profil user
       const profileRes = await getMyProfile().catch(() => null)
       if (profileRes?.data) {
         setStoredUser(profileRes.data)
         saveUser(profileRes.data)
       }
 
-      // Ambil daftar aktif (status = diajukan) & histori (approved_kaprodi + completed)
-      const [aktifRes, approvedRes, completedRes] = await Promise.all([
+      const [aktifRes, approvedKaprodiRes, approvedManitRes, completedRes] = await Promise.all([
         getBeritaAcaraList('kaprodi', { status: 'diajukan', limit: 50 }),
         getBeritaAcaraList('kaprodi', { status: 'approved_kaprodi', limit: 50 }).catch(() => null),
+        getBeritaAcaraList('kaprodi', { status: 'approved_manit', limit: 50 }).catch(() => null),
         getBeritaAcaraList('kaprodi', { status: 'completed', limit: 50 }).catch(() => null),
       ])
 
@@ -427,9 +432,10 @@ export default function KaprodiBeritaAcaraPage() {
         setActivePreviewHtml('')
       }
 
-      const approvedItems = approvedRes?.data?.data || approvedRes?.data || []
+      const approvedKaprodiItems = approvedKaprodiRes?.data?.data || approvedKaprodiRes?.data || []
+      const approvedManitItems = approvedManitRes?.data?.data || approvedManitRes?.data || []
       const completedItems = completedRes?.data?.data || completedRes?.data || []
-      const mergedHistory = [...completedItems, ...approvedItems].sort(
+      const mergedHistory = [...completedItems, ...approvedManitItems, ...approvedKaprodiItems].sort(
         (a, b) => new Date(b.approved_kaprodi_at || b.updated_at || 0) - new Date(a.approved_kaprodi_at || a.updated_at || 0)
       )
 
@@ -684,7 +690,6 @@ export default function KaprodiBeritaAcaraPage() {
                         </p>
                       </div>
 
-                      {/* SEARCH BAR */}
                       <div className="relative">
                         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
@@ -727,7 +732,6 @@ export default function KaprodiBeritaAcaraPage() {
                           </p>
                         </div>
 
-                        {/* SEARCH BAR */}
                         <div className="relative">
                           <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
                           <input
@@ -739,7 +743,6 @@ export default function KaprodiBeritaAcaraPage() {
                           />
                         </div>
 
-                        {/* Tabel Mahasiswa */}
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
@@ -772,7 +775,6 @@ export default function KaprodiBeritaAcaraPage() {
                           </table>
                         </div>
 
-                        {/* Footer Tabel */}
                         <div className="flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
                           <span>Menampilkan {filteredStudents.length} mahasiswa</span>
                           <div className="inline-flex items-center gap-1.5">
@@ -1062,7 +1064,6 @@ export default function KaprodiBeritaAcaraPage() {
               </button>
             </div>
 
-            {/* Title & Description */}
             <div>
               <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
                 Setujui &amp; Tanda Tangani Berita Acara?
@@ -1074,7 +1075,6 @@ export default function KaprodiBeritaAcaraPage() {
               </p>
             </div>
 
-            {/* Summary Box */}
             <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-4 space-y-3 text-xs sm:text-[13px]">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Periode Yudisium</span>
@@ -1093,7 +1093,6 @@ export default function KaprodiBeritaAcaraPage() {
               </div>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex items-center justify-end gap-3 pt-1">
               <button
                 type="button"
@@ -1120,7 +1119,6 @@ export default function KaprodiBeritaAcaraPage() {
       {previewHistoryDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4">
           <div className="flex max-h-[90vh] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200">
-            {/* Modal Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 bg-white">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-gray-900">
@@ -1159,7 +1157,6 @@ export default function KaprodiBeritaAcaraPage() {
               </div>
             </div>
 
-            {/* Preview Viewer */}
             <div className="flex-1 overflow-y-auto bg-[#F4F7FB] p-4 sm:p-6">
               <div className="h-[68vh] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
                 {loadingHistoryPreview ? (
