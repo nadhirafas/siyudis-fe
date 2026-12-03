@@ -1,7 +1,7 @@
 import { apiRequest, unwrap, unwrapList } from './api'
 
 /* =========================================================
-   REFERENSI
+   REFERSI
 ========================================================= */
 export const listProgramStudi = async () => unwrapList(await apiRequest('/program-studi'))
 
@@ -32,12 +32,14 @@ export const deleteField = (formId, fieldId) =>
   apiRequest(`/admin/forms/${formId}/fields/${fieldId}`, { method: 'DELETE' })
 
 /* =========================================================
-   Periode Yudisium / Events  (folder 13, jalur /admin/events)
+   Periode Yudisium / Events
 ========================================================= */
 export const listEvents = async (params) => unwrapList(await apiRequest('/admin/events', { params }))
 export const getEvent = async (id) => unwrap(await apiRequest(`/admin/events/${id}`))
-export const createEvent = (body) => apiRequest('/admin/events', { method: 'POST', body })
-export const updateEvent = (id, body) => apiRequest(`/admin/events/${id}`, { method: 'PUT', body })
+export const createEvent = (body) =>
+  apiRequest('/staf-akademik/yudisium-events', { method: 'POST', body })
+export const updateEvent = (id, body) =>
+  apiRequest(`/staf-akademik/yudisium-events/${id}`, { method: 'PATCH', body })
 export const deleteEvent = (id) => apiRequest(`/admin/events/${id}`, { method: 'DELETE' })
 
 /* =========================================================

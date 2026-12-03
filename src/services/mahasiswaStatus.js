@@ -1,22 +1,89 @@
 /* =========================================================
    Normalizer & pemetaan status khusus Mahasiswa.
-   Diselaraskan dengan siyudis-master (routes/api.php,
-   PengajuanYudisiumController) & keputusan T-07 / T-15 / T-23.
 ========================================================= */
 import { formatDate } from './normalize'
 
 export const FILE_TYPES = ['pdf', 'image', 'file', 'png', 'jpg', 'jpeg', 'upload', 'document']
 export const isFileType = (t) => FILE_TYPES.includes(String(t || '').toLowerCase())
 
-// data_type -> aturan unggah di UI (K-27 / T-12: semua dokumen maks 5MB)
+export const DUPLICATE_IDENTITY_PATTERN =
+  /^(nama\s*lengkap|nim|nomor\s*induk\s*mahasiswa|program\s*studi|prodi)\b/i
+
+export const isDuplicateIdentityField = (field) =>
+  DUPLICATE_IDENTITY_PATTERN.test(String(field?.name ?? field?.field_name ?? '').trim())
+
 export function uploadRule(type) {
   const t = String(type || '').toLowerCase()
   if (t === 'pdf') return { accept: '.pdf', label: 'PDF' }
-  if (t === 'image' || t === 'png' || t === 'jpg' || t === 'jpeg') return { accept: '.jpg,.jpeg,.png', label: 'JPG/PNG' }
+  if (t === 'image' || t === 'png' || t === 'jpg' || t === 'jpeg') {
+    return { accept: '.jpg,.jpeg,.png', label: 'JPG/PNG' }
+  }
   return { accept: '.pdf,.jpg,.jpeg,.png', label: 'PDF/JPG/PNG' }
 }
 
 export const isWhatsappField = (f) => /whatsapp|\bwa\b|no\.?\s*hp/i.test(f?.name || '')
+
+/* ---------------- Opsi field (single_option / select / dropdown) ---------------- */
+export const DEFAULT_DOSEN_PEMBIMBING_OPTIONS = [
+  'Dr. Ir. Budi Santoso, M.T.',
+]
+
+export function parseFieldOptions(rawOptions) {
+  if (!rawOptions) return []
+  if (Array.isArray(rawOptions)) {
+    return rawOptions
+      .map((opt) => {
+        if (typeof opt === 'string' || typeof opt === 'number') {
+          const s = String(opt).trim()
+          return s ? { value: s, label: s } : null
+        }
+        if (opt && typeof opt === 'object') {
+          const val = opt.value ?? opt.id ?? opt.nama ?? opt.name ?? opt.label ?? ''
+          const lbl = opt.label ?? opt.nama ?? opt.name ?? opt.title ?? String(val)
+          return String(val).trim() ? { value: String(val).trim(), label: String(lbl).trim() } : null
+        }
+        return null
+      })
+      .filter(Boolean)
+  }
+  if (typeof rawOptions === 'string') {
+    const trimmed = rawOptions.trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[')) {
+      try {
+        return parseFieldOptions(JSON.parse(trimmed))
+      } catch {
+        // lanjutkan split manual
+      }
+    }
+    return trimmed
+      .split(/[\n,|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => ({ value: s, label: s }))
+  }
+  return []
+}
+
+export function isSelectLikeField(field) {
+  const type = String(field?.type ?? field?.data_type ?? '').toLowerCase()
+  const name = String(field?.name ?? field?.field_name ?? '').toLowerCase()
+  return (
+    ['single_option', 'select', 'dropdown', 'radio', 'option'].includes(type) ||
+    /dosen\s*pembimbing/i.test(name)
+  )
+}
+
+export function resolveFieldOptions(field) {
+  const fromApi = parseFieldOptions(field?.options)
+  if (fromApi.length > 0) return fromApi
+
+  const name = String(field?.name ?? field?.field_name ?? '').toLowerCase()
+  if (/dosen\s*pembimbing/i.test(name)) {
+    return DEFAULT_DOSEN_PEMBIMBING_OPTIONS.map((d) => ({ value: d, label: d }))
+  }
+  return []
+}
 
 /* ---------------- Periode / event ---------------- */
 export function normalizeEvent(e) {
@@ -71,6 +138,66 @@ export function findEventObject(node, depth = 0) {
 
 export const cleanNim = (v) => (/\d/.test(String(v ?? '')) ? String(v).trim() : '')
 
+/* ---------------- Badge dokumen sesuai desain & konfigurasi ---------------- */
+function extractRawFieldBadges(f = {}) {
+  const candidates = [
+    f.badges,
+    f.extra_badges,
+    f.badge,
+    f.prodi_badge,
+    f.requirement_badge,
+    f.note,
+    f.keterangan,
+  ]
+  const list = []
+
+  const pushItem = (val) => {
+    if (!val) return
+    if (Array.isArray(val)) {
+      val.forEach(pushItem)
+      return
+    }
+    const text = String(val).trim()
+    if (!text) return
+    if (text.includes('|')) {
+      text.split('|').forEach((part) => pushItem(part))
+      return
+    }
+    if (!list.includes(text)) list.push(text)
+  }
+
+  candidates.forEach(pushItem)
+  return list
+}
+
+export function resolveDocumentBadges(doc = {}) {
+  const title = String(doc.title || doc.name || '').trim()
+  const desc = String(doc.description || '').trim()
+  const explicitBadges = extractRawFieldBadges(doc)
+
+  const nonGenericExplicit = explicitBadges.filter((b) => !/^opsional$/i.test(b))
+  if (nonGenericExplicit.length > 0) {
+    return nonGenericExplicit
+  }
+
+  const combined = `${title} ${desc}`
+  if (/wajib\s+untuk\s+prodi\s+tri/i.test(desc) && /opsional\s+untuk\s+prodi\s+lain/i.test(desc)) {
+    return ['Wajib untuk prodi TRI', 'Opsional prodi lain']
+  }
+  if (/wajib\s+untuk\s+prodi\s+tri/i.test(combined) || /\bsurat\s+bebas\s+lab\b/i.test(title)) {
+    return ['Wajib untuk prodi TRI']
+  }
+  if (/syarat\s+berbeda\s+per\s+angkatan/i.test(combined)) {
+    return ['Syarat berbeda per angkatan']
+  }
+
+  if (doc.required === false || explicitBadges.some((b) => /^opsional$/i.test(b))) {
+    return ['Opsional']
+  }
+
+  return []
+}
+
 /* ---------------- Form aktif (GET /api/pengajuan/active-form) ---------------- */
 export function normalizeFormField(f = {}) {
   return {
@@ -78,10 +205,12 @@ export function normalizeFormField(f = {}) {
     name: f.field_name ?? f.name ?? '',
     description: f.field_desc ?? f.description ?? '',
     type: f.data_type ?? 'text',
+    options: f.options ?? f.select_options ?? f.choices ?? null,
     required: f.is_required === undefined ? true : Boolean(f.is_required),
     visible: f.is_visible === undefined || f.is_visible === null ? true : Boolean(f.is_visible),
     order: f.order_position ?? 0,
     prodiId: f.program_studi_id ?? null,
+    badges: extractRawFieldBadges(f),
   }
 }
 
@@ -142,7 +271,13 @@ export function normalizeMyPengajuan(data) {
     event: normalizeEvent(d.yudisium_event ?? d.event),
     submittedAt: d.submitted_at ?? d.created_at ?? null,
     updatedAt: d.updated_at ?? null,
-    catatan: d.catatan_koreksi_mahasiswa ?? '',
+    catatan:
+      d.catatan_koreksi_mahasiswa ??
+      d.catatan_revisi ??
+      d.catatan_revisi_mahasiswa ??
+      d.catatan ??
+      d.revision_note ??
+      '',
     fieldValues,
     beritaAcaraId: d.berita_acara_id ?? ba?.id ?? null,
     beritaAcaraStatus: ba?.status ?? d.berita_acara_status ?? null,

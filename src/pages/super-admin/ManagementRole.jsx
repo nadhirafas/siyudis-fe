@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   ShieldCheck,
   X,
@@ -14,21 +15,104 @@ import {
   FileEdit,
   Loader2,
   Check,
-  Power
+  Power,
+  UserRound,
+  ChevronDown,
+  LogOut,
 } from 'lucide-react'
 
 import Sidebar from '../../components/Sidebar'
-import ProfileMenu from '../../components/ProfileMenu'
-import { getUser, updateUser as updateSessionUser } from '../../services/auth'
+import { getUser, clearUser, logout, updateUser as updateSessionUser } from '../../services/auth'
 import { errorMessage } from '../../services/api'
-import { normalizeUser, roleKey, ROLE_LABEL } from '../../services/normalize'
+import { normalizeUser, roleKey, ROLE_LABEL, formatDate } from '../../services/normalize'
 import {
   listRoles,
   listUsers,
   listProgramStudi,
   createUser,
-  updateUser
+  updateUser,
+  listRiwayat,
 } from '../../services/adminApi'
+
+// ==========================================
+// PROFILE AVATAR & DROPDOWN
+// ==========================================
+function ProfileAvatar({ photo, name = '', size = 'normal' }) {
+  const [imgError, setImgError] = useState(false)
+  const large = size === 'large'
+  const initial = (name || 'S').trim().charAt(0).toUpperCase()
+
+  if (photo && !imgError) {
+    return (
+      <img
+        src={photo}
+        alt="Foto profil"
+        onError={() => setImgError(true)}
+        className={`rounded-full border-4 border-[#EEF2F6] object-cover ${
+          large ? 'h-20 w-20' : 'h-9 w-9 sm:h-10 sm:w-10'
+        }`}
+      />
+    )
+  }
+
+  return (
+    <div
+      className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+      }`}
+    >
+      {initial}
+    </div>
+  )
+}
+
+function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
+  return (
+    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
+      <div className="flex flex-col items-center px-5 pt-6 pb-5">
+        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+          {displayName}
+        </p>
+      </div>
+
+      <div className="h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileOpen(false)
+          navigate('/profile')
+        }}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF5FF]">
+          <UserRound size={20} strokeWidth={1.8} className="text-[#06447B]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-[#172033]">Profil Saya</p>
+          <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
+        </div>
+      </button>
+
+      <div className="mx-5 h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-red-50"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFE5E5]">
+          <LogOut size={20} strokeWidth={2} className="text-[#EF4444]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-red-500">Keluar / Logout</p>
+          <p className="mt-0.5 text-[11px] text-red-400">Akhiri sesi akun di perangkat ini</p>
+        </div>
+      </button>
+    </div>
+  )
+}
 
 // ==========================================
 // METADATA ROLE (6 ROLE PATEN)
@@ -225,8 +309,95 @@ function RoleOptionItem({ r, checked, onToggle }) {
   )
 }
 
+function matchesTargetUser(item, user) {
+  if (!item || !user) return false
+  const targetId = String(user.id ?? '')
+  const targetEmail = String(user.email ?? '').toLowerCase().trim()
+  const targetName = String(user.nama ?? '').toLowerCase().trim()
+
+  const candidateIds = [
+    item.user_id,
+    item.target_user_id,
+    item.actor_id,
+    item.created_by,
+    item.user?.id,
+    item.actor?.id,
+  ]
+    .filter((v) => v !== undefined && v !== null)
+    .map(String)
+
+  if (targetId && candidateIds.includes(targetId)) return true
+
+  const candidateEmails = [
+    item.email,
+    item.user_email,
+    item.user?.email,
+    item.actor?.email,
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).toLowerCase().trim())
+
+  if (targetEmail && candidateEmails.includes(targetEmail)) return true
+
+  const textBlob = [
+    item.deskripsi,
+    item.description,
+    item.keterangan,
+    item.pesan,
+    item.message,
+    item.user?.nama,
+    item.user?.name,
+    item.actor?.nama,
+    item.actor?.name,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+
+  return Boolean(targetName && textBlob.includes(targetName))
+}
+
+function normalizeActivityItem(item) {
+  const title =
+    item.deskripsi ||
+    item.description ||
+    item.keterangan ||
+    item.aktivitas ||
+    item.action ||
+    item.jenis ||
+    item.modul ||
+    'Aktivitas akun'
+
+  const rawDate =
+    item.created_at ||
+    item.timestamp ||
+    item.waktu ||
+    item.tanggal ||
+    item.updated_at ||
+    null
+
+  return {
+    id: item.id ?? `${title}-${rawDate ?? Math.random()}`,
+    title,
+    timeLabel: rawDate ? formatDate(rawDate, true) : '-',
+  }
+}
+
 export default function ManajemenRole() {
+  const navigate = useNavigate()
   const currentUser = getUser()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const displayName = currentUser?.nama || currentUser?.name || 'Ningrum'
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    }
+    setProfileOpen(false)
+    navigate('/')
+  }
 
   const [users, setUsers] = useState([])
   const [roles, setRoles] = useState([])
@@ -250,6 +421,10 @@ export default function ManajemenRole() {
   const [roleSelectionError, setRoleSelectionError] = useState('')
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
 
+  // Riwayat aktivitas per pengguna terpilih
+  const [activityList, setActivityList] = useState([])
+  const [activityLoading, setActivityLoading] = useState(false)
+
   const flash = (type, text) => {
     setNotice({ type, text })
     setTimeout(() => setNotice(null), 5000)
@@ -272,6 +447,67 @@ export default function ManajemenRole() {
   useEffect(() => {
     loadAll()
   }, [loadAll])
+
+  useEffect(() => {
+    if (!selectedUserModal) {
+      setActivityList([])
+      setActivityLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setActivityLoading(true)
+
+    listRiwayat({ limit: 100 })
+      .then((rows) => {
+        if (cancelled) return
+        const list = Array.isArray(rows) ? rows : []
+        const matched = list
+          .filter((row) => matchesTargetUser(row, selectedUserModal))
+          .slice(0, 5)
+          .map(normalizeActivityItem)
+
+        if (matched.length > 0) {
+          setActivityList(matched)
+          return
+        }
+
+        const createdAt = selectedUserModal.raw?.created_at
+        if (createdAt) {
+          setActivityList([
+            {
+              id: `created-${selectedUserModal.id}`,
+              title: 'Akun terdaftar di sistem',
+              timeLabel: formatDate(createdAt, true),
+            },
+          ])
+        } else {
+          setActivityList([])
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        const createdAt = selectedUserModal.raw?.created_at
+        setActivityList(
+          createdAt
+            ? [
+                {
+                  id: `created-${selectedUserModal.id}`,
+                  title: 'Akun terdaftar di sistem',
+                  timeLabel: formatDate(createdAt, true),
+                },
+              ]
+            : []
+        )
+      })
+      .finally(() => {
+        if (!cancelled) setActivityLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedUserModal])
 
   const initials = (name = '') =>
     name
@@ -395,7 +631,6 @@ export default function ManajemenRole() {
       })
       .filter(Boolean)
 
-    // Jika lebih dari 1 role dipilih, hanya boleh kombinasi super_admin + staf_akademik
     if (nextIds.length > 1 && nextKeys.some((k) => !MULTI_ROLE_ALLOWED.has(k))) {
       setRoleSelectionError('Multi-role hanya diizinkan untuk kombinasi Super Admin dan Staf Akademik.')
       return
@@ -515,7 +750,35 @@ export default function ManajemenRole() {
         <h1 className="text-[20px] font-bold text-[#0F172A]">Manajemen Role</h1>
         <p className="text-[10.5px] text-[#64748B]">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
       </div>
-      <ProfileMenu fallbackName="Ningrum" />
+
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setProfileOpen((open) => !open)}
+          className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+        >
+          <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
+          <p className="hidden md:block max-w-[220px] truncate text-[14px] font-bold text-gray-900">
+            {displayName}
+          </p>
+          <ChevronDown
+            size={18}
+            className={`hidden md:block text-gray-500 transition ${
+              profileOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {profileOpen && (
+          <ProfileDropdown
+            user={currentUser}
+            displayName={displayName}
+            navigate={navigate}
+            handleLogout={handleLogout}
+            setProfileOpen={setProfileOpen}
+          />
+        )}
+      </div>
     </header>
   )
 
@@ -918,20 +1181,25 @@ export default function ManajemenRole() {
                 <h4 className="text-xs font-bold text-slate-900">Riwayat Aktivitas Akun</h4>
                 <p className="text-[11px] text-slate-400">Aktivitas terakhir pengguna ini di sistem.</p>
               </div>
-              <div className="divide-y divide-slate-100 text-[11px] text-slate-600">
-                <div className="flex items-center justify-between py-2.5">
-                  <span>Login ke sistem</span>
-                  <span className="text-slate-400">28 Sep 2026, 09:02</span>
+
+              {activityLoading ? (
+                <div className="flex items-center gap-2 py-3 text-[11px] text-slate-400">
+                  <Loader2 size={14} className="animate-spin" /> Memuat riwayat aktivitas...
                 </div>
-                <div className="flex items-center justify-between py-2.5">
-                  <span>Mengunggah tanda tangan elektronik baru</span>
-                  <span className="text-slate-400">15 Sep 2026, 14:30</span>
+              ) : activityList.length === 0 ? (
+                <p className="py-2.5 text-[11px] text-slate-400">
+                  Belum ada riwayat aktivitas tercatat untuk pengguna ini.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-[11px] text-slate-600">
+                  {activityList.map((act) => (
+                    <div key={act.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <span>{act.title}</span>
+                      <span className="shrink-0 text-slate-400">{act.timeLabel}</span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex items-center justify-between py-2.5">
-                  <span>Akun pertama kali dibuat</span>
-                  <span className="text-slate-400">28 Agu 2026, 11:45</span>
-                </div>
-              </div>
+              )}
             </div>
 
             <p className="text-[10px] text-slate-400">

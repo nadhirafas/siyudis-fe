@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   FileCode,
   X,
@@ -9,11 +10,14 @@ import {
   File,
   AlertCircle,
   FileCheck,
-  Loader2
+  Loader2,
+  ChevronDown,
+  UserRound,
+  LogOut
 } from 'lucide-react'
 
 import Sidebar from '../../components/Sidebar'
-import ProfileMenu from '../../components/ProfileMenu'
+import { getUser, clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { normalizeProdi } from '../../services/normalize'
 import {
@@ -23,11 +27,98 @@ import {
 } from '../../services/adminApi'
 
 // ==========================================
+// PROFILE AVATAR & DROPDOWN
+// ==========================================
+function ProfileAvatar({ photo, name = '', size = 'normal' }) {
+  const [imgError, setImgError] = useState(false)
+  const large = size === 'large'
+  const initial = (name || 'S').trim().charAt(0).toUpperCase()
+
+  if (photo && !imgError) {
+    return (
+      <img
+        src={photo}
+        alt="Foto profil"
+        onError={() => setImgError(true)}
+        className={`rounded-full border-4 border-[#EEF2F6] object-cover ${
+          large ? 'h-20 w-20' : 'h-9 w-9 sm:h-10 sm:w-10'
+        }`}
+      />
+    )
+  }
+
+  return (
+    <div
+      className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+      }`}
+    >
+      {initial}
+    </div>
+  )
+}
+
+function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
+  return (
+    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
+      <div className="flex flex-col items-center px-5 pt-6 pb-5">
+        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+          {displayName}
+        </p>
+      </div>
+
+      <div className="h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileOpen(false)
+          navigate('/profile', { state: { fromSuperAdmin: true } })
+        }}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF5FF]">
+          <UserRound size={20} strokeWidth={1.8} className="text-[#06447B]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-[#172033]">Profil Saya</p>
+          <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
+        </div>
+      </button>
+
+      <div className="mx-5 h-px bg-[#EDF0F4]" />
+
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-red-50"
+      >
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFE5E5]">
+          <LogOut size={20} strokeWidth={2} className="text-[#EF4444]" />
+        </div>
+        <div>
+          <p className="text-[13px] font-bold text-red-500">Keluar / Logout</p>
+          <p className="mt-0.5 text-[11px] text-red-400">Akhiri sesi akun di perangkat ini</p>
+        </div>
+      </button>
+    </div>
+  )
+}
+
+// ==========================================
 // PLACEHOLDER
 // ==========================================
 const FALLBACK_PLACEHOLDERS = [
   'prodi', 'periode', 'nomor_surat', 'tanggal_surat', 'tabel_mahasiswa',
   'ttd_kaprodi', 'ttd_manit', 'ttd_kadep', 'nama_kaprodi', 'nama_manit', 'nama_kadep'
+]
+
+const FALLBACK_PRODIS = [
+  { id: 'trpl', kode: 'TRPL', nama: 'Teknologi Rekayasa Perangkat Lunak' },
+  { id: 'tri', kode: 'TRI', nama: 'Teknologi Rekayasa Internet' },
+  { id: 'trik', kode: 'TRIK', nama: 'Teknologi Rekayasa Instrumentasi dan Kontrol' },
+  { id: 'tre', kode: 'TRE', nama: 'Teknologi Rekayasa Elektro' }
 ]
 
 const PLACEHOLDER_INFO = {
@@ -67,6 +158,19 @@ const SAMPLE_TEMPLATE = `<div style="font-family: serif;">
 
 const stripBraces = (p) => String(p).replace(/[{}\s]/g, '')
 
+function isHtmlFile(file) {
+  if (!file) return false
+  const name = String(file.name || '').toLowerCase().trim()
+  const hasHtmlExt = name.endsWith('.html')
+  const mime = String(file.type || '').toLowerCase().trim()
+  const validMime = mime === '' || mime === 'text/html'
+  return hasHtmlExt && validMime
+}
+
+function hasBinaryControlChars(content) {
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/.test(String(content || ''))
+}
+
 function renderPreview(html, allowed) {
   return allowed.reduce(
     (out, name) => out.split(`{{${name}}}`).join(PLACEHOLDER_INFO[name]?.sample ?? `[${name}]`),
@@ -74,10 +178,35 @@ function renderPreview(html, allowed) {
   )
 }
 
+function resolveProdiList(rawList) {
+  const arr = Array.isArray(rawList)
+    ? rawList
+    : Array.isArray(rawList?.data)
+      ? rawList.data
+      : []
+  const normalized = arr.map(normalizeProdi).filter((p) => p && (p.id || p.nama))
+  return normalized.length > 0 ? normalized : FALLBACK_PRODIS
+}
+
 // ==========================================
 // MAIN PAGE: TEMPLATE BERITA ACARA
 // ==========================================
 export default function SuperAdminTemplateBeritaAcara() {
+  const navigate = useNavigate()
+  const currentUser = getUser()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const displayName = currentUser?.nama || currentUser?.name || 'Ningrum'
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    }
+    setProfileOpen(false)
+    navigate('/')
+  }
+
   const textareaRef = useRef(null)
 
   const [viewMode, setViewMode] = useState('list') // 'list' | 'mapping'
@@ -102,21 +231,24 @@ export default function SuperAdminTemplateBeritaAcara() {
   const loadAll = useCallback(
     () =>
       listProgramStudi()
+        .catch(() => FALLBACK_PRODIS)
         .then((list) => {
-          const prodis = list.map(normalizeProdi)
+          const prodis = resolveProdiList(list)
           return Promise.all(
             prodis.map((prodi) =>
               getBeritaAcaraTemplate(prodi.id)
-                .then((data) => ({
-                  prodi,
-                  template: data?.template ?? data?.berita_acara_template ?? null,
-                  allowed: (data?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS).map(stripBraces)
-                }))
-                .catch((err) => ({
+                .then((data) => {
+                  const payload = data?.data ?? data
+                  return {
+                    prodi,
+                    template: payload?.template ?? payload?.berita_acara_template ?? null,
+                    allowed: (payload?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS).map(stripBraces)
+                  }
+                })
+                .catch(() => ({
                   prodi,
                   template: null,
-                  allowed: FALLBACK_PLACEHOLDERS,
-                  error: errorMessage(err, 'Gagal memuat template')
+                  allowed: FALLBACK_PLACEHOLDERS
                 }))
             )
           )
@@ -142,10 +274,10 @@ export default function SuperAdminTemplateBeritaAcara() {
     return new Set([...selectedItem.template.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].map((m) => m[1]))
   }, [selectedItem])
 
-  const openEditor = (item) => {
+  const openEditor = (item, initialTab = 'Kode') => {
     setEditItem(item)
-    setDraft(item.template || '')
-    setEditTab('Kode')
+    setDraft(item.template || SAMPLE_TEMPLATE)
+    setEditTab(initialTab)
     setFormError('')
   }
 
@@ -171,18 +303,39 @@ export default function SuperAdminTemplateBeritaAcara() {
 
   const handleFileLoad = (e) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+
+    if (!isHtmlFile(file)) {
+      const msg = `File "${file.name}" ditolak. Hanya file berekstensi .html yang diizinkan.`
+      setFormError(msg)
+      showToast('error', msg)
+      return
+    }
+
     const reader = new FileReader()
     reader.onload = () => {
-      setDraft(String(reader.result || ''))
+      const text = String(reader.result || '')
+      if (hasBinaryControlChars(text)) {
+        const msg = `File "${file.name}" ditolak karena mengandung isi biner atau karakter tidak valid.`
+        setFormError(msg)
+        showToast('error', msg)
+        return
+      }
+      setDraft(text)
       setFormError('')
     }
+    reader.onerror = () => {
+      const msg = `Gagal membaca file "${file.name}".`
+      setFormError(msg)
+      showToast('error', msg)
+    }
     reader.readAsText(file)
-    e.target.value = ''
   }
 
   const validateDraft = (allowed) => {
     if (!draft.trim()) return 'Template tidak boleh kosong.'
+    if (hasBinaryControlChars(draft)) return 'Template mengandung karakter biner/tidak valid dan tidak dapat disimpan.'
     if (/<script/i.test(draft)) return 'Template tidak boleh mengandung tag <script>.'
     const unknown = [...draft.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)]
       .map((m) => m[1])
@@ -217,7 +370,35 @@ export default function SuperAdminTemplateBeritaAcara() {
           Sistem Informasi Yudisium Terpadu DTEDI SV UGM
         </p>
       </div>
-      <ProfileMenu fallbackName="Super Admin" />
+
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setProfileOpen((open) => !open)}
+          className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+        >
+          <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
+          <p className="hidden md:block max-w-[220px] truncate text-[14px] font-bold text-gray-900">
+            {displayName}
+          </p>
+          <ChevronDown
+            size={18}
+            className={`hidden md:block text-gray-500 transition ${
+              profileOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {profileOpen && (
+          <ProfileDropdown
+            user={currentUser}
+            displayName={displayName}
+            navigate={navigate}
+            handleLogout={handleLogout}
+            setProfileOpen={setProfileOpen}
+          />
+        )}
+      </div>
     </header>
   )
 
@@ -276,7 +457,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Template per Program Studi</h3>
                   <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-                    Setiap prodi memiliki format Berita Acara tersendiri berupa HTML dengan placeholder dinamis (mis. <code className="font-mono">{'{{prodi}}'}</code>, <code className="font-mono">{'{{tabel_mahasiswa}}'}</code>). Data mahasiswa, nomor surat, tanggal, dan tanda tangan pejabat diisi otomatis oleh sistem.
+                    Setiap prodi memiliki format Berita Acara tersendiri. Kolom di template diisi otomatis dari data identitas mahasiswa, 9 data penilaian staf akademik, serta nomor surat/tanggal/periode yang diisi manual saat generate.
                   </p>
                 </div>
 
@@ -345,21 +526,29 @@ export default function SuperAdminTemplateBeritaAcara() {
                                 <ChevronRight size={16} /> Lihat Pemetaan Placeholder ({item.allowed.length})
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={Boolean(item.error)}
-                              onClick={() => openEditor(item)}
-                              className="w-full rounded-xl bg-[#0B3A68] py-2.5 text-xs font-bold text-white hover:bg-[#072F57] transition shadow-2xs disabled:opacity-50"
-                            >
-                              {active ? 'Edit Template' : 'Atur Template'}
-                            </button>
+                            <div className={active ? 'grid grid-cols-2 gap-2.5' : ''}>
+                              {active && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditor(item, 'Pratinjau')}
+                                  className="w-full rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                                >
+                                  Lihat Template
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={Boolean(item.error)}
+                                onClick={() => openEditor(item, 'Kode')}
+                                className="w-full rounded-xl bg-[#0B3A68] py-2.5 text-xs font-bold text-white hover:bg-[#072F57] transition shadow-2xs disabled:opacity-50"
+                              >
+                                {active ? 'Edit Template' : 'Atur Template'}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )
                     })}
-                    {prodiTemplates.length === 0 && !loadError && (
-                      <p className="text-xs text-slate-400">Belum ada program studi terdaftar.</p>
-                    )}
                   </div>
                 )}
               </div>
@@ -442,7 +631,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => openEditor(selectedItem)}
+                    onClick={() => openEditor(selectedItem, 'Kode')}
                     className="rounded-xl bg-[#0B3A68] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#072F57] transition shadow-2xs"
                   >
                     Edit Template
@@ -493,7 +682,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                 </button>
                 <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50">
                   <Upload size={13} /> Muat File .html
-                  <input type="file" accept=".html,.htm,text/html" className="hidden" onChange={handleFileLoad} />
+                  <input type="file" accept=".html,text/html" className="hidden" onChange={handleFileLoad} />
                 </label>
               </div>
             </div>
@@ -543,7 +732,7 @@ export default function SuperAdminTemplateBeritaAcara() {
             )}
 
             <p className="text-[10px] text-slate-400">
-              Hanya placeholder dari daftar di atas yang diizinkan, dan tag {'<script>'} ditolak. Pratinjau memakai data contoh; hasil akhir mengikuti data berita acara sebenarnya.
+              Hanya file berekstensi .html yang dapat dimuat, hanya placeholder dari daftar di atas yang diizinkan, dan tag {'<script>'} ditolak. Pratinjau memakai data contoh; hasil akhir mengikuti data berita acara sebenarnya.
             </p>
 
             <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">

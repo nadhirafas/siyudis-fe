@@ -32,9 +32,13 @@ import { getMyPengajuan } from '../../services/mahasiswaApi'
 import {
   formatBytes,
   getSuspensionInfo,
+  isDuplicateIdentityField,
   isFileType,
+  isSelectLikeField,
   isWhatsappField,
   normalizeMyPengajuan,
+  resolveDocumentBadges,
+  resolveFieldOptions,
 } from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
@@ -74,7 +78,7 @@ function Sidebar({ isOpen, onClose }) {
     <>
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs transition-opacity lg:hidden"
           onClick={onClose}
         />
       )}
@@ -88,7 +92,7 @@ function Sidebar({ isOpen, onClose }) {
           <button
             type="button"
             onClick={onClose}
-            className="absolute -right-12 top-5 flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md hover:bg-white/30 transition lg:hidden shadow-lg border border-white/20"
+            className="shadow-lg absolute -right-12 top-5 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/20 text-white backdrop-blur-md transition hover:bg-white/30 lg:hidden"
             aria-label="Tutup Menu"
           >
             <X size={20} />
@@ -113,7 +117,10 @@ function Sidebar({ isOpen, onClose }) {
         <nav className="mt-8 space-y-2 px-4">
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/dashboard') }}
+            onClick={() => {
+              onClose()
+              navigate('/dashboard')
+            }}
             className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <Home size={20} strokeWidth={2} />
@@ -122,6 +129,10 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
+            onClick={() => {
+              onClose()
+              navigate('/pengajuan-yudisium')
+            }}
             className="flex h-[43px] w-full items-center gap-4 rounded-xl bg-[#2D628F] px-4 text-left shadow-sm"
           >
             <FileText size={20} strokeWidth={2} className="text-[#FFD32A]" />
@@ -130,7 +141,10 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/berita-acara') }}
+            onClick={() => {
+              onClose()
+              navigate('/berita-acara')
+            }}
             className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <ShieldCheck size={20} strokeWidth={1.8} />
@@ -139,7 +153,10 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/panduan') }}
+            onClick={() => {
+              onClose()
+              navigate('/panduan')
+            }}
             className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <BookOpen size={20} strokeWidth={1.8} />
@@ -175,26 +192,26 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
   }
 
   const DefaultAvatarIcon = () => (
-    <div className="relative h-full w-full rounded-full bg-[#c7cbd1] flex items-center justify-center overflow-hidden">
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
       <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
       <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
     </div>
   )
 
   return (
-    <header className="fixed left-0 lg:left-[272px] right-0 top-0 z-30 flex h-[88px] items-center justify-between border-b border-gray-100 bg-white px-4 lg:px-8">
+    <header className="fixed left-0 right-0 top-0 z-30 flex h-[88px] items-center justify-between border-b border-gray-100 bg-white px-4 lg:left-[272px] lg:px-8">
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={onOpenSidebar}
-          className="rounded-xl p-2 text-[#172f55] hover:bg-gray-100 transition lg:hidden"
+          className="rounded-xl p-2 text-[#172f55] transition hover:bg-gray-100 lg:hidden"
           aria-label="Buka Menu"
         >
           <Menu size={24} />
         </button>
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl lg:text-[28px] font-bold leading-tight text-gray-950">
+            <h1 className="text-xl font-bold leading-tight text-gray-950 lg:text-[28px]">
               Pengajuan Yudisium
             </h1>
             {showFormOpenBadge && (
@@ -203,7 +220,7 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
               </span>
             )}
           </div>
-          <p className="hidden sm:block mt-0.5 text-xs lg:text-sm text-gray-500">
+          <p className="mt-0.5 hidden text-xs text-gray-500 sm:block lg:text-sm">
             Sistem Informasi Yudisium Terpadu DTEDI SV UGM
           </p>
         </div>
@@ -213,47 +230,49 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
-          className="flex items-center gap-2.5 rounded-full py-1 px-1.5 hover:bg-gray-50 transition"
+          className="flex items-center gap-2.5 rounded-full px-1.5 py-1 transition hover:bg-gray-50"
         >
           {savedPhoto ? (
-            <img src={savedPhoto} alt="" className="h-9 w-9 lg:h-10 lg:w-10 rounded-full object-cover" />
+            <img
+              src={savedPhoto}
+              alt=""
+              className="h-9 w-9 rounded-full object-cover lg:h-10 lg:w-10"
+            />
           ) : (
-            <div className="h-9 w-9 lg:h-10 lg:w-10 shrink-0">
+            <div className="h-9 w-9 shrink-0 lg:h-10 lg:w-10">
               <DefaultAvatarIcon />
             </div>
           )}
 
-          <span className="hidden sm:inline-block text-xs lg:text-[15px] font-bold text-gray-900 tracking-tight">
+          <span className="hidden text-xs font-bold tracking-tight text-gray-900 sm:inline-block lg:text-[15px]">
             {displayName}
           </span>
         </button>
 
         {profileOpen && (
-          <div className="absolute right-0 top-[58px] w-[300px] sm:w-[380px] overflow-hidden rounded-[24px] border border-gray-200/80 bg-white shadow-xl z-50 p-5 sm:p-6">
+          <div className="shadow-xl z-50 absolute right-0 top-[58px] w-[300px] overflow-hidden rounded-[24px] border border-gray-200/80 bg-white p-5 sm:w-[380px] sm:p-6">
             <div className="border-b border-gray-100 pb-4">
-              <p className="text-xs font-semibold text-gray-400 text-left">
-                {email}
-              </p>
+              <p className="text-left text-xs font-semibold text-gray-400">{email}</p>
             </div>
 
             <div className="flex flex-col items-center py-5">
               <div className="relative flex items-center justify-center">
-                <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-full border-[5px] border-[#e8edf5] bg-[#c7cbd1] flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+                <div className="shadow-xs flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-[5px] border-[#e8edf5] bg-[#c7cbd1] sm:h-24 sm:w-24">
                   {savedPhoto ? (
                     <img src={savedPhoto} alt="" className="h-full w-full object-cover" />
                   ) : (
                     <DefaultAvatarIcon />
                   )}
                 </div>
-                <span className="absolute bottom-0.5 right-0.5 h-4 w-4 sm:h-5 sm:w-5 rounded-full border-[2.5px] border-white bg-[#5dbb67]" />
+                <span className="absolute bottom-0.5 right-0.5 h-4 w-4 rounded-full border-[2.5px] border-white bg-[#5dbb67] sm:h-5 sm:w-5" />
               </div>
 
-              <p className="mt-4 text-base sm:text-[18px] font-bold text-gray-900 text-center tracking-tight">
+              <p className="mt-4 text-center text-base font-bold tracking-tight text-gray-900 sm:text-[18px]">
                 {displayName}
               </p>
             </div>
 
-            <div className="border-t border-gray-100 pt-3 space-y-1.5">
+            <div className="space-y-1.5 border-t border-gray-100 pt-3">
               <button
                 type="button"
                 onClick={(e) => {
@@ -261,30 +280,38 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
                   setProfileOpen(false)
                   navigate('/profile')
                 }}
-                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-gray-50 transition"
+                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-gray-50"
               >
-                <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl bg-[#eef4ff] text-[#163b6c]">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#eef4ff] text-[#163b6c] sm:h-11 sm:w-11">
                   <UserRound size={18} />
                 </span>
                 <div>
-                  <span className="block text-xs sm:text-sm font-bold text-gray-900">Profil Saya</span>
-                  <span className="text-[10px] sm:text-xs text-gray-400">Ubah nama dan foto profil</span>
+                  <span className="block text-xs font-bold text-gray-900 sm:text-sm">
+                    Profil Saya
+                  </span>
+                  <span className="text-[10px] text-gray-400 sm:text-xs">
+                    Ubah nama dan foto profil
+                  </span>
                 </div>
               </button>
 
-              <div className="border-t border-gray-100 my-1" />
+              <div className="my-1 border-t border-gray-100" />
 
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-red-50/60 transition"
+                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-red-50/60"
               >
-                <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl bg-[#fde8e7] text-[#d9362b]">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#fde8e7] text-[#d9362b] sm:h-11 sm:w-11">
                   <LogOut size={18} />
                 </span>
                 <div>
-                  <span className="block text-xs sm:text-sm font-bold text-[#d9362b]">Keluar / Logout</span>
-                  <span className="text-[10px] sm:text-xs text-red-400">Akhiri sesi akun di perangkat ini</span>
+                  <span className="block text-xs font-bold text-[#d9362b] sm:text-sm">
+                    Keluar / Logout
+                  </span>
+                  <span className="text-[10px] text-red-400 sm:text-xs">
+                    Akhiri sesi akun di perangkat ini
+                  </span>
                 </div>
               </button>
             </div>
@@ -306,8 +333,11 @@ function DocumentCard({
   onFileChange,
   onErrorChange,
 }) {
+  const badges = resolveDocumentBadges(document)
   const isLocked = isClosed || isSuspended
   const activeFile = file || existingFile
+  const existingUrl = existingFile?.url || existingFile?.file_url || existingFile?.path || null
+  const canPreview = Boolean(file instanceof File || existingUrl)
 
   const validateFile = (selectedFile) => {
     if (!selectedFile) return
@@ -316,13 +346,19 @@ function DocumentCard({
     const acceptedExtensions = document.accept.split(',').map((item) => item.trim())
 
     if (!acceptedExtensions.includes(extension)) {
-      onErrorChange(document.id, `Format berkas tidak sesuai. Berkas harus berupa ${document.type}.`)
+      onErrorChange(
+        document.id,
+        `Format berkas tidak sesuai. Berkas harus berupa ${document.type}.`
+      )
       onFileChange(document.id, null)
       return
     }
 
     if (selectedFile.size > 5 * 1024 * 1024) {
-      onErrorChange(document.id, 'Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah 5 MB.')
+      onErrorChange(
+        document.id,
+        'Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah 5 MB.'
+      )
       onFileChange(document.id, null)
       return
     }
@@ -333,12 +369,13 @@ function DocumentCard({
 
   const handleOpenPreview = () => {
     if (file instanceof File) {
-      window.open(URL.createObjectURL(file), '_blank', 'noopener,noreferrer')
+      const objectUrl = URL.createObjectURL(file)
+      window.open(objectUrl, '_blank', 'noopener,noreferrer')
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000)
       return
     }
-    const targetUrl = existingFile?.url || existingFile?.file_url || existingFile?.path
-    if (targetUrl) {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+    if (existingUrl) {
+      window.open(existingUrl, '_blank', 'noopener,noreferrer')
     }
   }
 
@@ -389,22 +426,22 @@ function DocumentCard({
 
         <div className="min-w-0">
           <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {document.badge && (
-              <span className="rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
-                {document.badge}
-              </span>
-            )}
-            {document.optionalBadge && (
-              <span className="rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
-                {document.optionalBadge}
-              </span>
-            )}
-          </div>
+          {badges.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {badges.map((badgeText) => (
+                <span
+                  key={badgeText}
+                  className="rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]"
+                >
+                  {badgeText}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="mt-4 text-sm leading-6 text-gray-600">
+      <div className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-600">
         {renderDescription(document.description)}
       </div>
 
@@ -429,7 +466,7 @@ function DocumentCard({
               <button
                 type="button"
                 onClick={handleOpenPreview}
-                disabled={!file && !(existingFile?.url || existingFile?.file_url || existingFile?.path)}
+                disabled={!canPreview}
                 className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Eye size={14} className="shrink-0" />
@@ -442,7 +479,7 @@ function DocumentCard({
             </div>
           )
         ) : isLocked ? (
-          <div className="flex h-10 w-full items-center justify-center gap-2.5 rounded-xl border border-[#cbd5e1] bg-[#e2e8f0]/80 px-4 text-xs font-semibold text-[#94a3b8] cursor-not-allowed">
+          <div className="flex h-10 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl border border-[#cbd5e1] bg-[#e2e8f0]/80 px-4 text-xs font-semibold text-[#94a3b8]">
             <FileUp size={15} className="shrink-0 text-[#94a3b8]" />
             <span>Pendaftaran Ditutup</span>
             <span className="ml-auto font-normal text-[#a0aec0]">Maks 5MB</span>
@@ -488,7 +525,7 @@ function DocumentCard({
               <button
                 type="button"
                 onClick={handleOpenPreview}
-                disabled={!file && !(existingFile?.url || existingFile?.file_url || existingFile?.path)}
+                disabled={!canPreview}
                 className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Eye size={14} className="shrink-0" />
@@ -542,13 +579,13 @@ function TextField({ label, value, onChange, placeholder, error, onBlur, disable
         placeholder={placeholder}
         className={`h-12 w-full rounded-xl border px-4 text-sm outline-none transition ${
           disabled
-            ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+            ? 'cursor-not-allowed border-slate-200 bg-[#f8fafc] text-slate-700'
             : error
               ? 'border-red-400'
               : 'border-gray-300 focus:border-[#1f3d6d]'
         }`}
       />
-      {error && (
+      {error && !disabled && (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
           <AlertTriangle size={12} className="shrink-0" />
           {error}
@@ -570,7 +607,7 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           disabled={disabled}
           className={`h-12 w-full appearance-none rounded-xl border px-4 pr-11 text-sm outline-none transition ${
             disabled
-              ? 'bg-[#f8fafc] border-slate-200 text-slate-700 cursor-not-allowed'
+              ? 'cursor-not-allowed border-slate-200 bg-[#f8fafc] text-slate-700'
               : error
                 ? 'border-red-400'
                 : 'border-gray-300 focus:border-[#1f3d6d]'
@@ -579,7 +616,9 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           <option value="">{placeholder}</option>
           {options.map((opt) =>
             typeof opt === 'string' ? (
-              <option key={opt}>{opt}</option>
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
             ) : (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -592,7 +631,7 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
           className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-500"
         />
       </div>
-      {error && (
+      {error && !disabled && (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-500">
           <AlertTriangle size={12} className="shrink-0" />
           {error}
@@ -702,6 +741,7 @@ export default function FormPengajuanPage() {
   const isClosed = formClosed && !loading
   const isFormDisabled = isClosed || isSuspended
   const effectiveIntegrityChecked = isSuspended || isPostSuspensionReady ? true : integrityChecked
+  const extraIdentityFields = textFields.filter((field) => !isDuplicateIdentityField(field))
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
@@ -712,13 +752,15 @@ export default function FormPengajuanPage() {
         showFormOpenBadge={isPostSuspensionReady}
       />
 
-      <main className="ml-0 lg:ml-[272px] pt-[88px]">
-        <div className="mx-auto max-w-[1090px] px-4 sm:px-7 py-6 sm:py-8 space-y-6">
+      <main className="ml-0 pt-[88px] lg:ml-[272px]">
+        <div className="mx-auto max-w-[1090px] space-y-6 px-4 py-6 sm:px-7 sm:py-8">
           {/* SECTION HEADER FORMULIR & BANNER PERIODE */}
           <section className="space-y-4">
-            <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
-              <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Formulir Pengajuan Yudisium</h2>
-              <p className="mt-2 text-xs sm:text-sm text-gray-500">
+            <div className="rounded-2xl bg-white p-5 shadow-sm sm:p-8">
+              <h2 className="text-2xl font-bold text-gray-950 sm:text-3xl">
+                Formulir Pengajuan Yudisium
+              </h2>
+              <p className="mt-2 text-xs text-gray-500 sm:text-sm">
                 {isSuspended
                   ? 'Data dan dokumen pengajuan sebelumnya tetap tersimpan selama masa skorsing.'
                   : isPostSuspensionReady
@@ -728,15 +770,13 @@ export default function FormPengajuanPage() {
             </div>
 
             {isSuspended ? (
-              <div className="flex items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#F8FAFC] p-5 shadow-xs">
+              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#F8FAFC] p-5 sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2E8F0] text-[#475569]">
                   <Clock size={20} />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Skorsing aktif • Hanya lihat
-                  </h4>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <h4 className="text-sm font-bold text-slate-900">Skorsing aktif • Hanya lihat</h4>
+                  <p className="mt-0.5 text-xs text-slate-600">
                     Data dapat dilihat tanpa diubah.{' '}
                     {endDateFormatted
                       ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
@@ -745,7 +785,7 @@ export default function FormPengajuanPage() {
                 </div>
               </div>
             ) : isPostSuspensionReady ? (
-              <div className="flex items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 shadow-xs">
+              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
                   <Clock size={20} />
                 </div>
@@ -753,31 +793,37 @@ export default function FormPengajuanPage() {
                   <h4 className="text-sm font-bold text-slate-900">
                     Masa skorsing selesai • Siap diajukan kembali
                   </h4>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Data dan dokumen lama tetap terisi. Periksa kembali kelengkapannya, lalu ajukan ulang.
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Data dan dokumen lama tetap terisi. Periksa kembali kelengkapannya, lalu ajukan
+                    ulang.
                   </p>
                 </div>
               </div>
             ) : isClosed ? (
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 rounded-2xl border border-slate-200 bg-[#f1f5f9] p-5 shadow-xs">
+              <div className="shadow-xs flex flex-col items-start gap-4 rounded-2xl border border-slate-200 bg-[#f1f5f9] p-5 sm:flex-row sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-200/80 text-slate-600">
                   <Clock size={20} />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">Pendaftaran Yudisium Saat Ini Sedang Ditutup</h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Belum ada periode yang aktif, atau periode sebelumnya telah berakhir. Pendaftaran akan dibuka kembali sesuai jadwal dari Bagian Akademik.
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Pendaftaran Yudisium Saat Ini Sedang Ditutup
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Belum ada periode yang aktif, atau periode sebelumnya telah berakhir. Pendaftaran
+                    akan dibuka kembali sesuai jadwal dari Bagian Akademik.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 shadow-xs">
+              <div className="shadow-xs flex flex-col items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 sm:flex-row sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
                   <Clock size={20} />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">{`Periode ${event?.periode || event?.nama || ''} sedang dibuka`}</h4>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    {`Periode ${event?.periode || event?.nama || ''} sedang dibuka`}
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-600">
                     {`Pendaftaran dibuka ${formatDate(event?.tglBuka)} – ${formatDate(event?.tglTutup, true)}.${
                       event?.tglYudisium ? ` Yudisium dilaksanakan ${formatDate(event.tglYudisium)}.` : ''
                     }`}
@@ -801,16 +847,16 @@ export default function FormPengajuanPage() {
           )}
 
           {/* SECTION KETENTUAN, ALUR & HARDCOPY */}
-          <section className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm space-y-6">
+          <section className="space-y-6 rounded-2xl bg-white p-5 shadow-sm sm:p-8">
             <div className="flex items-start gap-4 border-b border-[#dce3ee] pb-5">
-              <div className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00]">
-                <Megaphone size={20} className="sm:w-[22px] sm:h-[22px]" />
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00] sm:h-11 sm:w-11">
+                <Megaphone size={20} className="sm:h-[22px] sm:w-[22px]" />
               </div>
               <div>
-                <h3 className="font-bold text-[#172f55] text-sm sm:text-base">
+                <h3 className="text-sm font-bold text-[#172f55] sm:text-base">
                   Ketentuan Pengajuan &amp; Penyerahan Berkas Yudisium
                 </h3>
-                <p className="text-xs sm:text-sm text-gray-500">
+                <p className="text-xs text-gray-500 sm:text-sm">
                   Perhatikan alur pelaksanaan yudisium serta kewajiban penyerahan berkas cetak
                   (hardcopy) ke Bagian Akademik
                 </p>
@@ -818,10 +864,12 @@ export default function FormPengajuanPage() {
             </div>
 
             <div>
-              <h3 className="text-base sm:text-lg font-bold text-gray-900">Alur &amp; Prosedur Yudisium</h3>
+              <h3 className="text-base font-bold text-gray-900 sm:text-lg">
+                Alur &amp; Prosedur Yudisium
+              </h3>
 
               <div className="mt-4 px-0 sm:px-4 lg:px-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   {[
                     {
                       icon: <BookOpen size={18} className="text-[#855b14]" />,
@@ -840,17 +888,20 @@ export default function FormPengajuanPage() {
                       text: 'Dokumen Berita Acara resmi bertanda tangan elektronik dapat diunduh pada menu Berita Acara setelah seluruh verifikasi tuntas disahkan.',
                     },
                   ].map((item) => (
-                    <div key={item.title} className="rounded-2xl border border-slate-100 bg-[#f0f3fc] p-4 sm:p-5 shadow-xs">
+                    <div
+                      key={item.title}
+                      className="shadow-xs rounded-2xl border border-slate-100 bg-[#f0f3fc] p-4 sm:p-5"
+                    >
                       <div className="flex items-center gap-2">
                         {item.icon}
-                        <h4 className="font-bold text-[#1f3d6d] text-sm">{item.title}</h4>
+                        <h4 className="text-sm font-bold text-[#1f3d6d]">{item.title}</h4>
                       </div>
                       <p className="mt-3 text-xs leading-6 text-gray-600">{item.text}</p>
                       {item.link && (
                         <button
                           type="button"
                           onClick={() => navigate('/panduan')}
-                          className="mt-3 text-xs font-bold text-[#172f55] hover:underline flex items-center gap-1"
+                          className="mt-3 flex items-center gap-1 text-xs font-bold text-[#172f55] hover:underline"
                         >
                           <span>Lihat Panduan &amp; Dokumen</span>
                           <span>→</span>
@@ -863,15 +914,15 @@ export default function FormPengajuanPage() {
             </div>
 
             <div className="pt-2">
-              <h3 className="text-base sm:text-lg font-bold text-gray-900">
+              <h3 className="text-base font-bold text-gray-900 sm:text-lg">
                 Kewajiban Penyerahan Berkas Fisik (Hardcopy)
               </h3>
-              <p className="mt-1 text-xs sm:text-sm text-gray-500">
+              <p className="mt-1 text-xs text-gray-500 sm:text-sm">
                 Selain mengunggah berkas digital pada sistem, mahasiswa wajib menyerahkan 4 berkas
                 fisik cetak secara langsung ke Bagian Akademik
               </p>
 
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {[
                   [
                     'Pasfoto 4×6 Latar Belakang Biru (1 Lembar)',
@@ -890,13 +941,16 @@ export default function FormPengajuanPage() {
                     'Lembar pengesahan asli (1 eksemplar) bertandatangan basah dan berstempel lengkap dari tim dosen penguji, dosen pembimbing, serta Ketua Departemen.',
                   ],
                 ].map(([title, text], index) => (
-                  <div key={title} className="rounded-2xl border border-[#e5d7c5] bg-[#f0f3fc] p-4 sm:p-5">
-                    <div className="flex gap-3 sm:gap-4 items-start">
-                      <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl bg-[#e2eaf7] text-xs font-bold text-[#a3783e]">
+                  <div
+                    key={title}
+                    className="rounded-2xl border border-[#e5d7c5] bg-[#f0f3fc] p-4 sm:p-5"
+                  >
+                    <div className="flex items-start gap-3 sm:gap-4">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#e2eaf7] text-xs font-bold text-[#a3783e] sm:h-9 sm:w-9">
                         {String(index + 1).padStart(2, '0')}
                       </div>
                       <div>
-                        <h4 className="font-bold text-[#142f57] text-xs sm:text-sm">{title}</h4>
+                        <h4 className="text-xs font-bold text-[#142f57] sm:text-sm">{title}</h4>
                         <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{text}</p>
                       </div>
                     </div>
@@ -908,12 +962,13 @@ export default function FormPengajuanPage() {
 
           {/* SECTION IDENTITAS DIRI */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-            <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+            <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
+              <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
                 {isSuspended ? 'Identitas Diri • Hanya Lihat' : 'Identitas Diri'}
               </h2>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-5 sm:p-8">
+
+            <div className="grid grid-cols-1 gap-5 p-5 sm:p-8 md:grid-cols-2">
               <TextField
                 label="1. Nama Lengkap (Sesuai KTP/Ijazah/Akta)"
                 value={profile.name}
@@ -921,7 +976,7 @@ export default function FormPengajuanPage() {
                 onChange={(e) => setProfileField('name', e.target.value)}
                 onBlur={() => markTouched('name')}
                 placeholder="Masukkan nama lengkap sesuai KTP/Ijazah/Akta"
-                error={isFormDisabled ? '' : fieldError.name}
+                error={fieldError.name}
               />
               <TextField
                 label="2. Nomor Induk Mahasiswa (NIM)"
@@ -930,7 +985,7 @@ export default function FormPengajuanPage() {
                 onChange={(e) => setProfileField('nim', e.target.value)}
                 onBlur={() => markTouched('nim')}
                 placeholder="Contoh: 21/478812/SV/18301"
-                error={isFormDisabled ? '' : fieldError.nim}
+                error={fieldError.nim}
               />
               <SelectField
                 label="3. Program Studi"
@@ -938,12 +993,19 @@ export default function FormPengajuanPage() {
                 disabled={isFormDisabled || changingProdi}
                 onChange={(e) => changeProdi(e.target.value)}
                 onBlur={() => markTouched('prodi')}
-                error={isFormDisabled ? '' : fieldError.prodi}
+                error={fieldError.prodi}
                 placeholder="Pilih Program Studi"
                 options={prodiOptions}
               />
 
-              {textFields.map((field, idx) => {
+              {changingProdi && !isFormDisabled && (
+                <p className="flex items-center gap-2 text-xs text-gray-500 md:col-span-2">
+                  <Loader2 size={14} className="animate-spin" /> Menyesuaikan form dengan program
+                  studi...
+                </p>
+              )}
+
+              {extraIdentityFields.map((field, idx) => {
                 const key = `f_${field.id}`
                 const label = `${idx + 4}. ${field.name}${field.required ? '' : ' (Opsional)'}`
 
@@ -960,7 +1022,13 @@ export default function FormPengajuanPage() {
                               : 'border-gray-300'
                         }`}
                       >
-                        <span className={`flex items-center px-4 text-sm ${isFormDisabled ? 'bg-slate-200/70 text-slate-600' : 'bg-[#dce6fb] text-[#1f3d6d]'}`}>
+                        <span
+                          className={`flex items-center px-4 text-sm ${
+                            isFormDisabled
+                              ? 'bg-slate-200/70 text-slate-600'
+                              : 'bg-[#dce6fb] text-[#1f3d6d]'
+                          }`}
+                        >
                           +62
                         </span>
                         <input
@@ -969,7 +1037,7 @@ export default function FormPengajuanPage() {
                           onChange={(e) => setValue(field.id, e.target.value.replace(/\D/g, ''))}
                           onBlur={() => markTouched(key)}
                           placeholder="Contoh: 81234567890"
-                          className="h-12 flex-1 px-4 text-sm outline-none bg-transparent text-slate-700"
+                          className="h-12 flex-1 bg-transparent px-4 text-sm text-slate-700 outline-none disabled:cursor-not-allowed"
                         />
                       </div>
                       {!isFormDisabled && fieldError[key] && (
@@ -978,6 +1046,43 @@ export default function FormPengajuanPage() {
                         </p>
                       )}
                     </div>
+                  )
+                }
+
+                if (isSelectLikeField(field)) {
+                  const selectOptions = resolveFieldOptions(field)
+                  const rawVal = values[field.id] ?? ''
+                  const normalizedCurrent = String(rawVal).trim().toLowerCase()
+
+                  const matchedOption = selectOptions.find(
+                    (o) =>
+                      String(o.value ?? '').trim().toLowerCase() === normalizedCurrent ||
+                      String(o.label ?? '').trim().toLowerCase() === normalizedCurrent
+                  )
+
+                  const effectiveVal = matchedOption ? String(matchedOption.value) : String(rawVal)
+                  const mergedOptions =
+                    String(rawVal).trim() && !matchedOption
+                      ? [{ value: String(rawVal), label: String(rawVal) }, ...selectOptions]
+                      : selectOptions
+
+                  return (
+                    <SelectField
+                      key={field.id}
+                      label={label}
+                      value={effectiveVal}
+                      disabled={isFormDisabled}
+                      onChange={(e) => {
+                        const chosen = e.target.value
+                        if (chosen !== String(rawVal)) {
+                          setValue(field.id, chosen)
+                        }
+                      }}
+                      onBlur={() => markTouched(key)}
+                      error={fieldError[key]}
+                      placeholder={`Pilih ${field.name}`}
+                      options={mergedOptions}
+                    />
                   )
                 }
 
@@ -990,7 +1095,7 @@ export default function FormPengajuanPage() {
                     onChange={(e) => setValue(field.id, e.target.value)}
                     onBlur={() => markTouched(key)}
                     placeholder={field.description || `Masukkan ${field.name}`}
-                    error={isFormDisabled ? '' : fieldError[key]}
+                    error={fieldError[key]}
                   />
                 )
               })}
@@ -999,13 +1104,13 @@ export default function FormPengajuanPage() {
 
           {/* SECTION DOKUMEN PERSYARATAN */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-            <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 sm:px-8 py-5 sm:py-6">
-              <h2 className="text-xl sm:text-2xl font-bold text-[#172f55]">
+            <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
+              <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
                 {isSuspended ? 'Dokumen Persyaratan • Hanya Lihat' : 'Dokumen Persyaratan'}
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4 sm:p-6">
+            <div className="grid grid-cols-1 gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
               {loading && (
                 <p className="col-span-full flex items-center gap-2 text-sm text-gray-500">
                   <Loader2 size={16} className="animate-spin" /> Memuat dokumen persyaratan...
@@ -1034,19 +1139,21 @@ export default function FormPengajuanPage() {
           </section>
 
           {/* SECTION PAKTA INTEGRITAS */}
-          <section className="rounded-2xl bg-white p-5 sm:p-7 shadow-sm">
+          <section className="rounded-2xl bg-white p-5 shadow-sm sm:p-7">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00]">
                 <Gavel size={20} />
               </div>
-              <h2 className="font-bold text-[#172f55] text-base sm:text-lg">Pakta Integritas Mahasiswa Yudisium DTEDI</h2>
+              <h2 className="text-base font-bold text-[#172f55] sm:text-lg">
+                Pakta Integritas Mahasiswa Yudisium DTEDI
+              </h2>
             </div>
 
             <label
-              className={`mt-4 flex gap-3 rounded-2xl border p-4 sm:p-5 transition ${
+              className={`mt-4 flex gap-3 rounded-2xl border p-4 transition sm:p-5 ${
                 isFormDisabled
-                  ? 'border-slate-100 bg-[#f8fafc] cursor-not-allowed'
-                  : 'border-[#dbe1ef] bg-[#f0f3fc] cursor-pointer'
+                  ? 'cursor-not-allowed border-slate-100 bg-[#f8fafc]'
+                  : 'cursor-pointer border-[#dbe1ef] bg-[#f0f3fc]'
               }`}
             >
               <input
@@ -1057,8 +1164,8 @@ export default function FormPengajuanPage() {
                 className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
               />
               <span
-                className={`text-xs sm:text-sm leading-6 ${
-                  isFormDisabled ? 'text-slate-500 font-normal' : 'text-gray-700'
+                className={`text-xs leading-6 sm:text-sm ${
+                  isFormDisabled ? 'font-normal text-slate-500' : 'text-gray-700'
                 }`}
               >
                 Saya menyatakan dengan sadar bahwa seluruh berkas dan data akademik yang diunggah
@@ -1068,7 +1175,11 @@ export default function FormPengajuanPage() {
                 </strong>{' '}
                 Saya memahami bahwa setelah diajukan, berkas akan langsung masuk ke tahap Verifikasi
                 Akademik DTEDI dan{' '}
-                <span className={isFormDisabled ? 'text-red-400 font-medium' : 'font-semibold text-red-500'}>
+                <span
+                  className={
+                    isFormDisabled ? 'font-medium text-red-400' : 'font-semibold text-red-500'
+                  }
+                >
                   tidak dapat diubah atau ditarik kembali secara sepihak
                 </span>{' '}
                 tanpa persetujuan Akademik.
@@ -1084,14 +1195,14 @@ export default function FormPengajuanPage() {
           )}
 
           {/* SECTION FOOTER SUBMIT */}
-          <section className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 sm:px-7 py-5">
+          <section className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 py-5 sm:flex-row sm:px-7">
             {isSuspended ? (
               <>
                 <div className="flex items-center gap-3">
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2E8F0] text-[#475569]">
                     <Info size={16} strokeWidth={2.5} />
                   </div>
-                  <div className="text-xs sm:text-sm text-slate-600">
+                  <div className="text-xs text-slate-600 sm:text-sm">
                     <p>Data dan dokumen lama sudah tersimpan.</p>
                     <p className="text-slate-500">Anda belum dapat mengubah atau mengajukan ulang.</p>
                   </div>
@@ -1100,7 +1211,7 @@ export default function FormPengajuanPage() {
                 <button
                   type="button"
                   disabled
-                  className="flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-[#94A3B8] px-7 text-sm font-semibold text-white cursor-not-allowed"
+                  className="flex h-12 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl bg-[#94A3B8] px-7 text-sm font-semibold text-white sm:w-auto"
                 >
                   <span>Sedang Skorsing</span>
                   <Lock size={15} className="shrink-0" />
@@ -1112,7 +1223,7 @@ export default function FormPengajuanPage() {
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FEF3C7] text-[#855B14]">
                     <Info size={16} strokeWidth={2.5} />
                   </div>
-                  <div className="text-xs sm:text-sm text-slate-600">
+                  <div className="text-xs text-slate-600 sm:text-sm">
                     <p>Data dan dokumen lama tetap tersimpan.</p>
                     <p className="text-slate-500">Tidak perlu mengisi atau mengunggah ulang.</p>
                   </div>
@@ -1122,14 +1233,14 @@ export default function FormPengajuanPage() {
                   type="button"
                   disabled={submitting || hasFileErrors}
                   onClick={submit}
-                  className={`flex h-12 w-full sm:w-auto min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white shadow-sm transition ${
+                  className={`shadow-sm flex h-12 w-full min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white transition sm:w-auto ${
                     submitting || hasFileErrors
-                      ? 'bg-[#8592a3] cursor-not-allowed'
-                      : 'bg-[#03447E] hover:bg-[#063B69] cursor-pointer'
+                      ? 'cursor-not-allowed bg-[#8592a3]'
+                      : 'cursor-pointer bg-[#03447E] hover:bg-[#063B69]'
                   }`}
                 >
                   <span>{submitting ? 'Mengirim pengajuan...' : 'Ajukan Ulang Yudisium'}</span>
-                  <Send size={16} className="rotate-45 shrink-0" />
+                  <Send size={16} className="shrink-0 rotate-45" />
                 </button>
               </>
             ) : isClosed ? (
@@ -1138,7 +1249,7 @@ export default function FormPengajuanPage() {
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#fef3c7] text-[#855b14]">
                     <Info size={16} strokeWidth={2.5} />
                   </div>
-                  <p className="text-xs sm:text-sm text-slate-700">
+                  <p className="text-xs text-slate-700 sm:text-sm">
                     Formulir terkunci karena belum ada periode pendaftaran yang aktif.
                   </p>
                 </div>
@@ -1146,7 +1257,7 @@ export default function FormPengajuanPage() {
                 <button
                   type="button"
                   disabled
-                  className="flex h-12 w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl bg-[#8592a3] px-7 text-sm font-semibold text-white shadow-xs cursor-not-allowed"
+                  className="shadow-xs flex h-12 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl bg-[#8592a3] px-7 text-sm font-semibold text-white sm:w-auto"
                 >
                   <span>Pendaftaran Ditutup</span>
                   <Lock size={16} className="shrink-0" />
@@ -1166,8 +1277,8 @@ export default function FormPengajuanPage() {
                   )}
 
                   <p
-                    className={`text-xs sm:text-sm leading-relaxed ${
-                      footerState === 'error' ? 'font-semibold text-[#9e3a2b]' : 'font text-gray-600'
+                    className={`text-xs leading-relaxed sm:text-sm ${
+                      footerState === 'error' ? 'font-semibold text-[#9e3a2b]' : 'text-gray-600'
                     }`}
                   >
                     {footerState === 'error'
@@ -1178,16 +1289,16 @@ export default function FormPengajuanPage() {
 
                 <button
                   type="button"
-                  disabled={!canSubmit}
+                  disabled={!canSubmit || submitting}
                   onClick={submit}
-                  className={`flex h-12 w-full sm:w-auto min-w-[260px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold transition ${
-                    canSubmit
-                      ? 'bg-[#142f57] text-white hover:bg-[#102647] cursor-pointer shadow-sm'
-                      : 'bg-[#8592a3] text-white cursor-not-allowed'
+                  className={`flex h-12 w-full min-w-[260px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold transition sm:w-auto ${
+                    canSubmit && !submitting
+                      ? 'shadow-sm cursor-pointer bg-[#142f57] text-white hover:bg-[#102647]'
+                      : 'cursor-not-allowed bg-[#8592a3] text-white'
                   }`}
                 >
                   <span>{submitting ? 'Mengirim pengajuan...' : 'Ajukan Berkas Yudisium'}</span>
-                  <Send size={17} className="rotate-45 shrink-0" />
+                  <Send size={17} className="shrink-0 rotate-45" />
                 </button>
               </>
             )}
