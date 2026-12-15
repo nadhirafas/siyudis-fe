@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -20,8 +20,11 @@ import {
   AlertTriangle,
   Ban,
   Loader2,
+  UserRound,
+  LogOut,
 } from 'lucide-react'
 
+import { clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { formatDate } from '../../services/normalize'
 import { getActiveForm, getMyPengajuan } from '../../services/mahasiswaApi'
@@ -318,6 +321,8 @@ function StudentDashboard() {
   const navigate = useNavigate()
   const user = useCurrentUser()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef(null)
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -352,7 +357,29 @@ function StudentDashboard() {
     }
   }, [fetchDashboardData])
 
-  const displayName = user?.nama || 'Mahasiswa'
+  // Tutup pop-up profile jika klik di luar area dropdown
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  const handleLogout = async () => {
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    }
+    setProfileOpen(false)
+    navigate('/')
+  }
+
+  const displayName = user?.nama || user?.name || 'Mahasiswa'
+  const email = user?.email || '-'
   const currentStep = getCurrentStep(yudisiumStatus)
   const hasSubmitted = yudisiumStatus.tahap1.status !== 'not_started'
   const isRegistrationOpen = Boolean(yudisiumStatus.registrationOpen)
@@ -477,18 +504,95 @@ function StudentDashboard() {
             </div>
           </div>
 
-          {/* PROFILE */}
-          <button
-            type="button"
-            onClick={() => navigate('/profile')}
-            className="flex shrink-0 items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-gray-50"
-          >
-            <ProfileAvatar photo={user?.avatar} email={user?.email} name={displayName} />
+          {/* PROFILE DROPDOWN TRIGGER & POP-UP */}
+          <div ref={profileRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((open) => !open)}
+              className="flex items-center gap-2.5 rounded-full px-1.5 py-1 transition hover:bg-gray-50"
+            >
+              <ProfileAvatar
+                photo={user?.avatar || user?.photo || user?.foto}
+                email={email}
+                name={displayName}
+                size="small"
+              />
 
-            <span className="hidden md:inline max-w-[230px] truncate text-[14px] font-bold text-[#111111]">
-              {displayName}
-            </span>
-          </button>
+              <span className="hidden md:inline max-w-[230px] truncate text-[14px] font-bold text-[#111111]">
+                {displayName}
+              </span>
+            </button>
+
+            {profileOpen && (
+              <div className="shadow-xl z-50 absolute right-0 top-[54px] w-[300px] overflow-hidden rounded-[24px] border border-gray-200/80 bg-white p-5 sm:w-[380px] sm:p-6">
+                <div className="border-b border-gray-100 pb-4">
+                  <p className="text-left text-xs font-semibold text-gray-400">{email}</p>
+                </div>
+
+                <div className="flex flex-col items-center py-5">
+                  <div className="relative flex items-center justify-center">
+                    <div className="shadow-xs rounded-full border-[5px] border-[#e8edf5]">
+                      <ProfileAvatar
+                        photo={user?.avatar || user?.photo || user?.foto}
+                        email={email}
+                        name={displayName}
+                        size="large"
+                      />
+                    </div>
+                    <span className="absolute bottom-0.5 right-0.5 h-4 w-4 rounded-full border-[2.5px] border-white bg-[#5dbb67] sm:h-5 sm:w-5" />
+                  </div>
+
+                  <p className="mt-4 text-center text-base font-bold tracking-tight text-gray-900 sm:text-[18px]">
+                    {displayName}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 border-t border-gray-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setProfileOpen(false)
+                      navigate('/profile')
+                    }}
+                    className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-gray-50"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#eef4ff] text-[#163b6c] sm:h-11 sm:w-11">
+                      <UserRound size={18} />
+                    </span>
+                    <div>
+                      <span className="block text-xs font-bold text-gray-900 sm:text-sm">
+                        Profil Saya
+                      </span>
+                      <span className="text-[10px] text-gray-400 sm:text-xs">
+                        Ubah nama dan foto profil
+                      </span>
+                    </div>
+                  </button>
+
+                  <div className="my-1 border-t border-gray-100" />
+
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-red-50/60"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#fde8e7] text-[#d9362b] sm:h-11 sm:w-11">
+                      <LogOut size={18} />
+                    </span>
+                    <div>
+                      <span className="block text-xs font-bold text-[#d9362b] sm:text-sm">
+                        Keluar / Logout
+                      </span>
+                      <span className="text-[10px] text-red-400 sm:text-xs">
+                        Akhiri sesi akun di perangkat ini
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </header>
 
         {/* CONTENT */}
@@ -1507,7 +1611,7 @@ function ProfileAvatar({ photo, email = '', name = '', size = 'small' }) {
     photo ||
     null
   const showPhoto = Boolean(savedPhoto) && !imageError
-  const sizeClass = size === 'large' ? 'h-[72px] w-[72px]' : 'h-9 w-9 lg:h-10 lg:w-10'
+  const sizeClass = size === 'large' ? 'h-20 w-20 sm:h-24 sm:w-24' : 'h-9 w-9 lg:h-10 lg:w-10'
 
   return (
     <div

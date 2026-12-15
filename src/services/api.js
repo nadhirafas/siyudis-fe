@@ -2,15 +2,39 @@ import { clearToken, clearUser, getToken } from './auth'
 
 export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
-// Origin backend (tanpa /api) — dipakai untuk file storage relatif, mis. /storage/xxx.pdf
 export const BACKEND_ORIGIN = API_URL.replace(/\/api$/, '')
+
+const FILE_NAME_MAP_KEY = 'siyudis_uploaded_file_names_v1'
+
+export function saveUploadedFileName(filePath, originalName) {
+  if (!filePath || !originalName) return
+  try {
+    const raw = localStorage.getItem(FILE_NAME_MAP_KEY)
+    const map = raw ? JSON.parse(raw) : {}
+    map[String(filePath).trim()] = String(originalName).trim()
+    localStorage.setItem(FILE_NAME_MAP_KEY, JSON.stringify(map))
+  } catch {
+  }
+}
+
+export function getUploadedFileName(filePath) {
+  if (!filePath) return ''
+  try {
+    const raw = localStorage.getItem(FILE_NAME_MAP_KEY)
+    if (!raw) return ''
+    const map = JSON.parse(raw)
+    return map[String(filePath).trim()] || ''
+  } catch {
+    return ''
+  }
+}
 
 export class ApiError extends Error {
   constructor(message, status, errors, data) {
     super(message)
     this.name = 'ApiError'
     this.status = status
-    this.errors = errors || null // validation errors Laravel: { field: [msg] }
+    this.errors = errors || null
     this.data = data || null
   }
 }
@@ -26,24 +50,25 @@ function buildQuery(params) {
   return str ? `?${str}` : ''
 }
 
-/**
- * Request ke backend Laravel (Sanctum Bearer token).
- * options: { method, body, params, formData, responseType: 'json' | 'blob' }
- */
 export async function apiRequest(path, options = {}) {
-  const { method = 'GET', body, params, formData, responseType = 'json' } = options
+  const { method = 'GET', body, params, formData, responseType = 'json', timeoutMs = 20000 } = options
 
   const headers = { Accept: 'application/json' }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
 
+  const isFormData = Boolean(formData) || body instanceof FormData
+
   let payload
-  if (formData) {
-    payload = formData // browser mengisi Content-Type + boundary sendiri
+  if (isFormData) {
+    payload = formData || body
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
+
+  const controller = new AbortController()
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
 
   let response
   try {
@@ -51,9 +76,15 @@ export async function apiRequest(path, options = {}) {
       method,
       headers,
       body: payload,
+      signal: controller.signal,
     })
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError('Waktu permintaan ke server habis. Silakan coba lagi.', 408)
+    }
     throw new ApiError('Tidak dapat terhubung ke server. Periksa koneksi atau pastikan backend berjalan.', 0)
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 
   if (response.status === 401) {
@@ -68,7 +99,8 @@ export async function apiRequest(path, options = {}) {
       let message = 'Gagal mengunduh file'
       try {
         message = (await response.json()).message || message
-      } catch { /* abaikan */ }
+      } catch {
+      }
       throw new ApiError(message, response.status)
     }
     return response.blob()
@@ -96,15 +128,20 @@ export async function apiRequest(path, options = {}) {
   return data
 }
 
-/* ---------------- helpers membaca response ---------------- */
+export const api = {
+  get: (path, options = {}) => apiRequest(path, { ...options, method: 'GET' }),
+  post: (path, body, options = {}) => apiRequest(path, { ...options, method: 'POST', body }),
+  put: (path, body, options = {}) => apiRequest(path, { ...options, method: 'PUT', body }),
+  patch: (path, body, options = {}) => apiRequest(path, { ...options, method: 'PATCH', body }),
+  delete: (path, options = {}) => apiRequest(path, { ...options, method: 'DELETE' }),
+  request: apiRequest,
+}
 
-// { status:'success', data: X } -> X
 export function unwrap(res) {
   if (res && typeof res === 'object' && 'data' in res) return res.data
   return res
 }
 
-// Ambil array dari berbagai bentuk: [..] | {data:[..]} | {data:{data:[..]}} | {data:{items:[..]}}
 export function unwrapList(res) {
   if (Array.isArray(res)) return res
   const d = res?.data
@@ -115,7 +152,6 @@ export function unwrapList(res) {
   return []
 }
 
-// Pesan error ramah: gabungkan pesan validasi Laravel bila ada
 export function errorMessage(err, fallback = 'Terjadi kesalahan') {
   if (!err) return fallback
   if (err.errors && typeof err.errors === 'object') {
@@ -125,9 +161,72 @@ export function errorMessage(err, fallback = 'Terjadi kesalahan') {
   return err.message || fallback
 }
 
-// URL file (bisa relatif) -> absolut
 export function fileUrl(path) {
   if (!path) return ''
-  if (/^https?:\/\//i.test(path)) return path
-  return `${BACKEND_ORIGIN}/${String(path).replace(/^\//, '')}`
+  const raw = String(path).trim()
+  if (/^(https?:\/\/|blob:|data:)/i.test(raw)) return raw
+  const clean = raw.replace(/^\/+/, '').replace(/^public\//i, '')
+  if (clean.startsWith('pengajuan-dokumen/')) {
+    return `${API_URL}/${clean}`
+  }
+  if (clean.startsWith('storage/')) {
+    return `${BACKEND_ORIGIN}/${clean}`
+  }
+  return `${BACKEND_ORIGIN}/storage/${clean}`
 }
+
+function inferMimeType(hint = '', currentType = '') {
+  if (currentType && currentType !== 'application/octet-stream') return currentType
+  const lower = String(hint || '').toLowerCase()
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  return currentType || 'application/octet-stream'
+}
+
+export async function fetchProtectedDocumentBlobUrl(fieldValueId, fallbackUrl = '') {
+  let blob = null
+  if (fieldValueId !== undefined && fieldValueId !== null && String(fieldValueId).trim() !== '') {
+    blob = await apiRequest(`/pengajuan-dokumen/${fieldValueId}`, {
+      responseType: 'blob',
+    })
+  } else {
+    const resolved = fileUrl(fallbackUrl)
+    if (!resolved) return ''
+    if (/^(blob:|data:)/i.test(resolved)) return resolved
+    if (resolved.startsWith(API_URL)) {
+      const apiPath = resolved.slice(API_URL.length)
+      blob = await apiRequest(apiPath, { responseType: 'blob' })
+    } else {
+      return resolved
+    }
+  }
+
+  if (!blob) return ''
+  const mime = inferMimeType(fallbackUrl, blob.type)
+  const typedBlob = mime !== blob.type ? new Blob([blob], { type: mime }) : blob
+  return URL.createObjectURL(typedBlob)
+}
+
+export async function openProtectedDocument(fieldValueId, fallbackUrl = '') {
+  const url = await fetchProtectedDocumentBlobUrl(fieldValueId, fallbackUrl)
+  if (!url) return
+
+  const win = window.open(url, '_blank')
+  if (!win) {
+    const a = document.createElement('a')
+    a.href = url
+    a.target = '_blank'
+    a.rel = 'noopener noreferrer'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+
+  if (url.startsWith('blob:')) {
+    setTimeout(() => URL.revokeObjectURL(url), 120000)
+  }
+}
+
+export default api

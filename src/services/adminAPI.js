@@ -1,7 +1,50 @@
 import { apiRequest, unwrap, unwrapList } from './api'
 
 /* =========================================================
-   REFERSI
+   HELPER DOKUMEN & URL
+========================================================= */
+const getBackendOrigin = () => {
+  const rawApiUrl = String(import.meta.env.VITE_API_URL || '').trim()
+  if (!rawApiUrl) return ''
+  return rawApiUrl.replace(/\/api\/?$/i, '').replace(/\/+$/, '')
+}
+
+export const resolveDocumentUrl = (value) => {
+  if (!value) return ''
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed || trimmed === '-') return ''
+    if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) return trimmed
+
+    const origin = getBackendOrigin()
+    const cleanPath = trimmed.replace(/^\/+/, '')
+    return origin ? `${origin}/${cleanPath}` : `/${cleanPath}`
+  }
+
+  if (typeof value === 'object') {
+    const candidates = [
+      value.url,
+      value.file_url,
+      value.download_url,
+      value.preview_url,
+      value.link,
+      value.href,
+      value.file_path,
+      value.path,
+      value.value,
+    ]
+    for (const candidate of candidates) {
+      const resolved = resolveDocumentUrl(candidate)
+      if (resolved) return resolved
+    }
+  }
+
+  return ''
+}
+
+/* =========================================================
+   REFERENSI
 ========================================================= */
 export const listProgramStudi = async () => unwrapList(await apiRequest('/program-studi'))
 
@@ -23,7 +66,8 @@ export const createForm = (body) => apiRequest('/admin/forms', { method: 'POST',
 export const updateForm = (id, body) => apiRequest(`/admin/forms/${id}`, { method: 'PUT', body })
 export const deleteForm = (id) => apiRequest(`/admin/forms/${id}`, { method: 'DELETE' })
 
-export const listFields = async (formId) => unwrapList(await apiRequest(`/admin/forms/${formId}/fields`))
+export const listFields = async (formId) =>
+  unwrapList(await apiRequest(`/admin/forms/${formId}/fields`))
 export const createField = (formId, body) =>
   apiRequest(`/admin/forms/${formId}/fields`, { method: 'POST', body })
 export const updateField = (formId, fieldId, body) =>
@@ -58,11 +102,60 @@ export const updateBeritaAcaraTemplate = (prodiId, template) =>
 ========================================================= */
 export const listPengajuanStaf = async (params = {}) =>
   unwrapList(await apiRequest('/staf-akademik/pengajuan', { params: { limit: 200, ...params } }))
-export const getPengajuanStaf = async (id) => unwrap(await apiRequest(`/staf-akademik/pengajuan/${id}`))
+
+export const getPengajuanStaf = async (id) => {
+  const res = unwrap(await apiRequest(`/staf-akademik/pengajuan/${id}`))
+  return res?.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res
+}
+
+export const kembalikanPengajuan = (id, catatan) =>
+  apiRequest(`/staf-akademik/pengajuan/${id}/kembalikan`, {
+    method: 'POST',
+    body: { catatan },
+  })
+
+export const uploadDokumenStaf = async (file) => {
+  if (!(file instanceof File) || file.size === 0) {
+    throw new Error('Berkas tidak valid atau kosong. Silakan pilih ulang berkas.')
+  }
+
+  const MAX_SIZE_BYTES = 5 * 1024 * 1024 // 5120 KB
+  if (file.size > MAX_SIZE_BYTES) {
+    throw new Error(`Ukuran file "${file.name}" melebihi batas maksimal 5 MB.`)
+  }
+
+  const fd = new FormData()
+  fd.append('file', file, file.name)
+
+  const rawRes = unwrap(
+    await apiRequest('/uploads', {
+      method: 'POST',
+      formData: fd,
+    })
+  )
+  const data = rawRes?.data && typeof rawRes.data === 'object' ? rawRes.data : rawRes
+
+  return (
+    data?.file_path ??
+    data?.file_url ??
+    data?.url ??
+    data?.path ??
+    data?.data?.file_path ??
+    data?.data?.file_url ??
+    data?.data?.path ??
+    ''
+  )
+}
+
+export const updateFieldValuesStaf = (id, field_values) =>
+  apiRequest(`/staf-akademik/pengajuan/${id}/field-values`, {
+    method: 'PATCH',
+    body: { field_values },
+  })
+
 export const savePenilaian = (id, body) =>
   apiRequest(`/staf-akademik/pengajuan/${id}/penilaian`, { method: 'PUT', body })
-export const kirimKonfirmasi = (id) =>
-  apiRequest(`/staf-akademik/pengajuan/${id}/kirim-konfirmasi`, { method: 'POST' })
+
 export const checklistAkhir = (id) =>
   apiRequest(`/staf-akademik/pengajuan/${id}/checklist`, { method: 'POST' })
 
@@ -82,6 +175,7 @@ export const ajukanBeritaAcara = async (body) =>
   unwrap(await apiRequest('/staf-akademik/berita-acara', { method: 'POST', body }))
 export const updateBeritaAcaraMeta = (id, body) =>
   apiRequest(`/staf-akademik/berita-acara/${id}`, { method: 'PATCH', body })
-export const previewBeritaAcara = async (id) => unwrap(await apiRequest(`/berita-acara/${id}/preview`))
+export const previewBeritaAcara = async (id) =>
+  unwrap(await apiRequest(`/berita-acara/${id}/preview`))
 export const exportBeritaAcara = (id) =>
   apiRequest(`/berita-acara/${id}/export`, { responseType: 'blob' })

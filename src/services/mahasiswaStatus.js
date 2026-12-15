@@ -1,6 +1,3 @@
-/* =========================================================
-   Normalizer & pemetaan status khusus Mahasiswa.
-========================================================= */
 import { formatDate } from './normalize'
 
 export const FILE_TYPES = ['pdf', 'image', 'file', 'png', 'jpg', 'jpeg', 'upload', 'document']
@@ -12,9 +9,30 @@ export const DUPLICATE_IDENTITY_PATTERN =
 export const isDuplicateIdentityField = (field) =>
   DUPLICATE_IDENTITY_PATTERN.test(String(field?.name ?? field?.field_name ?? '').trim())
 
-export function uploadRule(type) {
+export const isLegacyTtlField = (field) => {
+  const name = String(field?.name ?? field?.field_name ?? '').trim().toLowerCase()
+  return (
+    name === 'tempat/tanggal lahir' ||
+    name === 'tempat tanggal lahir' ||
+    name === 'tempat, tanggal lahir' ||
+    name === 'ttl'
+  )
+}
+
+export function uploadRule(type, field = {}) {
   const t = String(type || '').toLowerCase()
-  if (t === 'pdf') return { accept: '.pdf', label: 'PDF' }
+  const desc = String(field?.description ?? field?.field_desc ?? '').toLowerCase()
+  const name = String(field?.name ?? field?.field_name ?? '').toLowerCase()
+
+  if (t === 'pdf') {
+    const onlyPdf =
+      (desc.includes('pdf') && !desc.includes('png') && !desc.includes('jpg')) ||
+      name.includes('form pengajuan yudisium') ||
+      name.includes('transkrip nilai sementara')
+    return onlyPdf
+      ? { accept: '.pdf', label: 'PDF' }
+      : { accept: '.pdf,.png', label: 'PDF/PNG' }
+  }
   if (t === 'image' || t === 'png' || t === 'jpg' || t === 'jpeg') {
     return { accept: '.jpg,.jpeg,.png', label: 'JPG/PNG' }
   }
@@ -23,7 +41,6 @@ export function uploadRule(type) {
 
 export const isWhatsappField = (f) => /whatsapp|\bwa\b|no\.?\s*hp/i.test(f?.name || '')
 
-/* ---------------- Opsi field (single_option / select / dropdown) ---------------- */
 export const DEFAULT_DOSEN_PEMBIMBING_OPTIONS = [
   'Dr. Ir. Budi Santoso, M.T.',
 ]
@@ -38,9 +55,10 @@ export function parseFieldOptions(rawOptions) {
           return s ? { value: s, label: s } : null
         }
         if (opt && typeof opt === 'object') {
-          const val = opt.value ?? opt.id ?? opt.nama ?? opt.name ?? opt.label ?? ''
-          const lbl = opt.label ?? opt.nama ?? opt.name ?? opt.title ?? String(val)
-          return String(val).trim() ? { value: String(val).trim(), label: String(lbl).trim() } : null
+          const textCandidate =
+            opt.label ?? opt.nama ?? opt.name ?? opt.title ?? opt.text ?? opt.value ?? opt.id ?? ''
+          const text = String(textCandidate).trim()
+          return text ? { value: text, label: text } : null
         }
         return null
       })
@@ -49,11 +67,15 @@ export function parseFieldOptions(rawOptions) {
   if (typeof rawOptions === 'string') {
     const trimmed = rawOptions.trim()
     if (!trimmed) return []
-    if (trimmed.startsWith('[')) {
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
       try {
         return parseFieldOptions(JSON.parse(trimmed))
       } catch {
-        // lanjutkan split manual
+        return trimmed
+          .split(/[\n,|]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => ({ value: s, label: s }))
       }
     }
     return trimmed
@@ -61,6 +83,9 @@ export function parseFieldOptions(rawOptions) {
       .map((s) => s.trim())
       .filter(Boolean)
       .map((s) => ({ value: s, label: s }))
+  }
+  if (typeof rawOptions === 'object') {
+    return parseFieldOptions(Object.values(rawOptions))
   }
   return []
 }
@@ -70,7 +95,7 @@ export function isSelectLikeField(field) {
   const name = String(field?.name ?? field?.field_name ?? '').toLowerCase()
   return (
     ['single_option', 'select', 'dropdown', 'radio', 'option'].includes(type) ||
-    /dosen\s*pembimbing/i.test(name)
+    /dosen\s*pembimbing|program\s*studi/i.test(name)
   )
 }
 
@@ -85,7 +110,6 @@ export function resolveFieldOptions(field) {
   return []
 }
 
-/* ---------------- Periode / event ---------------- */
 export function normalizeEvent(e) {
   if (!e || typeof e !== 'object') return null
   return {
@@ -106,7 +130,6 @@ export function isEventOpen(event, now = Date.now()) {
   return true
 }
 
-/* ---------------- Pencarian struktur response ---------------- */
 const looksLikeField = (x) => x && typeof x === 'object' && ('field_name' in x || 'data_type' in x)
 
 export function findFieldArray(node, depth = 0) {
@@ -138,7 +161,39 @@ export function findEventObject(node, depth = 0) {
 
 export const cleanNim = (v) => (/\d/.test(String(v ?? '')) ? String(v).trim() : '')
 
-/* ---------------- Badge dokumen sesuai desain & konfigurasi ---------------- */
+export function parseAngkatanColumn(rawAngkatan) {
+  if (!rawAngkatan) return []
+  if (Array.isArray(rawAngkatan)) {
+    return rawAngkatan.map((item) => String(item)).filter(Boolean)
+  }
+  if (typeof rawAngkatan === 'string') {
+    try {
+      const parsed = JSON.parse(rawAngkatan)
+      if (Array.isArray(parsed)) return parsed.map((item) => String(item)).filter(Boolean)
+    } catch {
+      return rawAngkatan
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    }
+  }
+  if (typeof rawAngkatan === 'object') {
+    return Object.keys(rawAngkatan).filter(Boolean)
+  }
+  return []
+}
+
+function isGenericOptionalText(text) {
+  const s = String(text || '').trim().toLowerCase()
+  return (
+    s === 'opsional' ||
+    s === 'optional' ||
+    s === 'wajib' ||
+    s === 'required' ||
+    s === 'tergantung aturan kondisional'
+  )
+}
+
 function extractRawFieldBadges(f = {}) {
   const candidates = [
     f.badges,
@@ -157,6 +212,11 @@ function extractRawFieldBadges(f = {}) {
       val.forEach(pushItem)
       return
     }
+    if (typeof val === 'object') {
+      const label = val.label ?? val.text ?? val.name ?? ''
+      if (label) pushItem(label)
+      return
+    }
     const text = String(val).trim()
     if (!text) return
     if (text.includes('|')) {
@@ -170,48 +230,325 @@ function extractRawFieldBadges(f = {}) {
   return list
 }
 
-export function resolveDocumentBadges(doc = {}) {
-  const title = String(doc.title || doc.name || '').trim()
-  const desc = String(doc.description || '').trim()
-  const explicitBadges = extractRawFieldBadges(doc)
+const CONDITIONAL_STORAGE_KEY = 'siyudis_admin_conditional_rules_v3'
+export const ADMIN_FORM_SNAPSHOT_KEY = 'siyudis_admin_active_form_snapshot_v1'
 
-  const nonGenericExplicit = explicitBadges.filter((b) => !/^opsional$/i.test(b))
-  if (nonGenericExplicit.length > 0) {
-    return nonGenericExplicit
+function readSavedConditionalMap() {
+  try {
+    const raw = localStorage.getItem(CONDITIONAL_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+export function matchProdiKey(p = {}) {
+  const text = `${p.kode || p.kode_prodi || ''} ${p.nama || p.nama_prodi || p.label || ''}`.toLowerCase()
+  if (text.includes('trik') || text.includes('instrumentasi') || text.includes('kontrol')) return 'trik'
+  if (text.includes('trpl') || text.includes('perangkat lunak')) return 'trpl'
+  if (text.includes('tre') || text.includes('elektro')) return 'tre'
+  if (text.includes('tri') || text.includes('internet')) return 'tri'
+  return null
+}
+
+function getProdiBadgeCode(rawId, prodiList = []) {
+  const str = String(rawId ?? '').trim()
+  if (!str) return ''
+  const matched = prodiList.find(
+    (p) => String(p.id) === str || matchProdiKey(p) === str.toLowerCase()
+  )
+  if (matched) {
+    const key = matchProdiKey(matched)
+    if (key) return key.toUpperCase()
+    if (matched.kode) return String(matched.kode).toUpperCase()
+  }
+  const keyFromRaw = matchProdiKey({ nama: str })
+  if (keyFromRaw) return keyFromRaw.toUpperCase()
+  return str.toUpperCase()
+}
+
+export function resolveEffectiveConditionalRulesForStudent(field, prodiList = []) {
+  const savedMap = readSavedConditionalMap()
+  const type = String(field?.type ?? field?.data_type ?? 'text').toLowerCase()
+  const group = isFileType(type) ? 'Dokumen Persyaratan' : 'Identitas Diri'
+  const fieldName = String(field?.name ?? field?.field_name ?? '').trim()
+  const storageKey = `${group}::${fieldName.toLowerCase()}`
+
+  if (
+    Object.prototype.hasOwnProperty.call(savedMap, storageKey) ||
+    Object.prototype.hasOwnProperty.call(savedMap, String(field?.id ?? ''))
+  ) {
+    const rawSaved = Object.prototype.hasOwnProperty.call(savedMap, storageKey)
+      ? savedMap[storageKey]
+      : savedMap[String(field?.id ?? '')]
+    return Array.isArray(rawSaved)
+      ? rawSaved.map((r) => ({
+          operator: r.operator === '!=' || r.operator === '≠' ? '≠' : '=',
+          prodiId: String(r.prodiId ?? r.prodi_id ?? r.program_studi_id ?? r.prodi ?? ''),
+          action: r.action || (r.is_required === false ? 'Opsional' : 'Wajib'),
+        }))
+      : []
   }
 
-  const combined = `${title} ${desc}`
-  if (/wajib\s+untuk\s+prodi\s+tri/i.test(desc) && /opsional\s+untuk\s+prodi\s+lain/i.test(desc)) {
-    return ['Wajib untuk prodi TRI', 'Opsional prodi lain']
-  }
-  if (/wajib\s+untuk\s+prodi\s+tri/i.test(combined) || /\bsurat\s+bebas\s+lab\b/i.test(title)) {
-    return ['Wajib untuk prodi TRI']
-  }
-  if (/syarat\s+berbeda\s+per\s+angkatan/i.test(combined)) {
-    return ['Syarat berbeda per angkatan']
+  if (Array.isArray(field?.conditionalRules) && field.conditionalRules.length > 0) {
+    return field.conditionalRules.map((r) => {
+      const rawId = String(r.prodiId ?? r.prodi_id ?? r.program_studi_id ?? r.prodi ?? '')
+      const matched = prodiList.find(
+        (p) => String(p.id) === rawId || matchProdiKey(p) === rawId.toLowerCase()
+      )
+      return {
+        operator: r.operator === '!=' || r.operator === '≠' ? '≠' : '=',
+        prodiId: matched ? String(matched.id) : rawId,
+        action: r.action || (r.is_required === false ? 'Opsional' : 'Wajib'),
+      }
+    })
   }
 
-  if (doc.required === false || explicitBadges.some((b) => /^opsional$/i.test(b))) {
-    return ['Opsional']
+  const membersWithProdi = (field?.memberFields || []).filter(
+    (m) => m.prodiId !== null && m.prodiId !== undefined
+  )
+  if (membersWithProdi.length > 0) {
+    return membersWithProdi.map((m) => {
+      const matched = prodiList.find((p) => String(p.id) === String(m.prodiId))
+      return {
+        operator: '=',
+        prodiId: matched ? String(matched.id) : String(m.prodiId),
+        action: m.required ? 'Wajib' : 'Opsional',
+      }
+    })
+  }
+
+  const lowerName = fieldName.toLowerCase()
+  const triProdi = prodiList.find((p) => matchProdiKey(p) === 'tri')
+  const triId = String(triProdi?.id ?? 'tri')
+
+  if (lowerName.includes('sertifikat kompetensi')) {
+    return [
+      { operator: '=', prodiId: triId, action: 'Wajib' },
+      { operator: '≠', prodiId: triId, action: 'Opsional' },
+    ]
+  }
+
+  if (lowerName.includes('bebas lab')) {
+    return [{ operator: '=', prodiId: triId, action: 'Wajib' }]
   }
 
   return []
 }
 
-/* ---------------- Form aktif (GET /api/pengajuan/active-form) ---------------- */
+export function evaluateFieldRequiredForProdi(field, selectedProdi, prodiList = []) {
+  const rules = resolveEffectiveConditionalRulesForStudent(field, prodiList).filter(
+    (r) => r && r.prodiId
+  )
+  if (!rules.length) return Boolean(field.required)
+  if (!selectedProdi) return Boolean(field.required)
+
+  const pId = String(selectedProdi.id)
+  const pKey = matchProdiKey(selectedProdi)
+
+  const matchesProdi = (ruleProdiId) => {
+    const rStr = String(ruleProdiId || '')
+    return rStr === pId || (pKey && rStr.toLowerCase() === pKey)
+  }
+
+  const exactEq = rules.find((r) => (r.operator || '=') === '=' && matchesProdi(r.prodiId))
+  if (exactEq) {
+    return (exactEq.action || 'Wajib') === 'Wajib'
+  }
+
+  const notEq = rules.find(
+    (r) => (r.operator === '!=' || r.operator === '≠') && !matchesProdi(r.prodiId)
+  )
+  if (notEq) {
+    return (notEq.action || 'Wajib') === 'Wajib'
+  }
+
+  const hasAnyEq = rules.some((r) => (r.operator || '=') === '=')
+  if (hasAnyEq) {
+    return false
+  }
+
+  return Boolean(field.required)
+}
+
+export function buildFieldStatusBadgesForStudent(field, prodiList = []) {
+  const rules = resolveEffectiveConditionalRulesForStudent(field, prodiList).filter(
+    (r) => r && r.prodiId
+  )
+
+  const pushUniqueBadge = (target, label, variant) => {
+    const cleanLabel = String(label || '').trim()
+    if (!cleanLabel) return
+    if (!target.some((item) => item.label.toLowerCase() === cleanLabel.toLowerCase())) {
+      target.push({ label: cleanLabel, variant })
+    }
+  }
+
+  if (rules.length > 0) {
+    const badges = []
+    const eqRules = rules.filter((r) => (r.operator || '=') === '=')
+
+    if (eqRules.length >= 3 && eqRules.length === rules.length) {
+      const wajibRules = eqRules.filter((r) => (r.action || 'Wajib') === 'Wajib')
+      const opsionalRules = eqRules.filter((r) => (r.action || 'Wajib') === 'Opsional')
+
+      if (wajibRules.length === eqRules.length) {
+        return [{ label: 'Wajib Semua Prodi', variant: 'amber' }]
+      }
+      if (opsionalRules.length === eqRules.length) {
+        return [{ label: 'Opsional Semua Prodi', variant: 'slate' }]
+      }
+
+      if (wajibRules.length > 0 && opsionalRules.length >= 2) {
+        wajibRules.forEach((r) => {
+          pushUniqueBadge(
+            badges,
+            `Wajib ${getProdiBadgeCode(r.prodiId, prodiList)}`,
+            'amber'
+          )
+        })
+        pushUniqueBadge(badges, 'Prodi Lain Opsional', 'slate')
+        return badges
+      }
+
+      if (opsionalRules.length > 0 && wajibRules.length >= 2) {
+        opsionalRules.forEach((r) => {
+          pushUniqueBadge(
+            badges,
+            `Opsional ${getProdiBadgeCode(r.prodiId, prodiList)}`,
+            'slate'
+          )
+        })
+        pushUniqueBadge(badges, 'Prodi Lain Wajib', 'amber')
+        return badges
+      }
+    }
+
+    rules.forEach((r) => {
+      const kode = getProdiBadgeCode(r.prodiId, prodiList)
+      const isNotEqual = r.operator === '!=' || r.operator === '≠'
+      const action = r.action || 'Wajib'
+      const isOptionalAction = action.toLowerCase() === 'opsional'
+      const text = isNotEqual
+        ? `Prodi Lain ${action}`
+        : isOptionalAction
+          ? `Opsional ${kode}`
+          : `Wajib ${kode}`
+
+      pushUniqueBadge(badges, text, isOptionalAction ? 'slate' : 'amber')
+    })
+
+    return badges
+  }
+
+  const lowerName = String(field?.name ?? field?.field_name ?? '').toLowerCase()
+  if (lowerName.includes('alih program') || lowerName.includes('d3')) {
+    return [{ label: 'Khusus Mahasiswa Alih Program', variant: 'amber' }]
+  }
+
+  const rawBadges = extractRawFieldBadges(field).filter((text) => !isGenericOptionalText(text))
+  const finalBadges = []
+  rawBadges.forEach((text) => {
+    const isOptional = /opsional|optional/i.test(text)
+    pushUniqueBadge(finalBadges, text, isOptional ? 'slate' : 'amber')
+  })
+
+  return finalBadges
+}
+
+export function resolveDocumentBadges(doc = {}, prodiList = []) {
+  const dynamicBadges = buildFieldStatusBadgesForStudent(doc, prodiList)
+  if (dynamicBadges.length > 0) {
+    return dynamicBadges.map((b) => (typeof b === 'string' ? b : b.label))
+  }
+
+  if (doc.khususAlihProgram || doc.khusus_alih_program) {
+    return ['Khusus mahasiswa Alih Program']
+  }
+
+  const badges = []
+  const explicitBadges = extractRawFieldBadges(doc).filter((b) => !isGenericOptionalText(b))
+
+  if (explicitBadges.length > 0) {
+    badges.push(...explicitBadges)
+  }
+
+  const angkatanList = parseAngkatanColumn(doc.angkatan)
+  if (angkatanList.length > 0 && !badges.some((b) => /angkatan/i.test(b))) {
+    badges.push('Syarat berbeda per angkatan')
+  }
+
+  return badges
+}
+
+function isDocumentSection(f = {}) {
+  const sec = String(f.section ?? '').toLowerCase()
+  if (sec.includes('dokumen') || sec.includes('document') || sec.includes('berkas')) return true
+  if (sec.includes('identitas') || sec.includes('identity') || sec.includes('biodata')) return false
+  return isFileType(f.data_type ?? f.type)
+}
+
 export function normalizeFormField(f = {}) {
+  const type = f.data_type ?? f.type ?? 'text'
   return {
     id: f.id ?? f.form_field_id,
     name: f.field_name ?? f.name ?? '',
     description: f.field_desc ?? f.description ?? '',
-    type: f.data_type ?? 'text',
+    type,
+    section: f.section ?? '',
+    isDocument: isDocumentSection(f),
     options: f.options ?? f.select_options ?? f.choices ?? null,
+    sumberOpsi: f.sumber_opsi ?? null,
     required: f.is_required === undefined ? true : Boolean(f.is_required),
     visible: f.is_visible === undefined || f.is_visible === null ? true : Boolean(f.is_visible),
-    order: f.order_position ?? 0,
+    order: Number(f.order_position ?? 0),
     prodiId: f.program_studi_id ?? null,
-    badges: extractRawFieldBadges(f),
+    maxFileSize: f.max_file_size ?? f.maxFileSize ?? '5 MB',
+    conditionalRules: Array.isArray(f.conditional_rules) ? f.conditional_rules : [],
+    angkatan: parseAngkatanColumn(f.angkatan),
+    khususAlihProgram:
+      Boolean(f.khusus_alih_program) ||
+      /alih program/i.test(`${f.field_name ?? ''} ${f.field_desc ?? ''}`),
+    badges: extractRawFieldBadges(f).filter((b) => !isGenericOptionalText(b)),
   }
+}
+
+function groupLogicalFormFields(normalizedFields = []) {
+  const map = new Map()
+
+  normalizedFields.forEach((f) => {
+    const legacyTtl = isLegacyTtlField(f)
+    const groupKey = isFileType(f.type) ? 'dokumen' : 'identitas'
+    const key = `${groupKey}::${String(f.name || '').trim().toLowerCase()}`
+
+    if (!map.has(key)) {
+      map.set(key, {
+        ...f,
+        isHiddenLegacyTtl: legacyTtl,
+        memberFields: [f],
+      })
+    } else {
+      const existing = map.get(key)
+      existing.memberFields.push(f)
+      if ((f.order ?? 0) < (existing.order ?? 0)) {
+        existing.order = f.order
+      }
+      if (f.visible) {
+        existing.visible = true
+      }
+      if (!existing.description && f.description) {
+        existing.description = f.description
+      }
+    }
+  })
+
+  return Array.from(map.values())
+    .filter((f) => f.id !== undefined && f.visible)
+    .sort((a, b) => {
+      const diff = (a.order ?? 0) - (b.order ?? 0)
+      return diff !== 0 ? diff : Number(a.id) - Number(b.id)
+    })
 }
 
 export function normalizeActiveForm(data) {
@@ -219,20 +556,19 @@ export function normalizeActiveForm(data) {
   const eventRaw = findEventObject(data)
   const rawFields = findFieldArray(data) ?? []
   const form = data.form ?? data.data?.form ?? eventRaw?.form ?? null
-  const fields = rawFields
-    .map(normalizeFormField)
-    .filter((f) => f.id !== undefined && f.visible)
-    .sort((a, b) => a.order - b.order)
+
+  const effectiveNormalized = rawFields.map(normalizeFormField)
+  const fields = groupLogicalFormFields(effectiveNormalized)
   const event = normalizeEvent(eventRaw)
+
   return {
     event,
     eventId: eventRaw?.id ?? data.yudisium_event_id ?? data.event_id ?? null,
-    formName: form?.nama_form ?? '',
+    formName: form?.nama_form || '',
     fields,
   }
 }
 
-/* ---------------- Pengajuan milik mahasiswa (GET /api/pengajuan/me) ---------------- */
 export function normalizeMyPengajuan(data) {
   const d = data && typeof data === 'object' ? data.pengajuan ?? data : null
   if (!d || (d.id === undefined && d.pengajuan_id === undefined && !d.status)) return null
@@ -245,18 +581,31 @@ export function normalizeMyPengajuan(data) {
   const fieldValues = list.map((it, idx) => {
     const field = it.field ?? it.form_field ?? {}
     const upload = it.upload ?? {}
+    const rawVal = it.value ?? ''
+    const rawFileUrl =
+      it.file_url ?? it.url ?? upload.file_url ?? upload.url ?? (typeof rawVal === 'string' ? rawVal : '')
+    const recordId = it.id ?? it.field_value_id ?? null
+
     return {
-      key: it.id ?? idx,
+      id: recordId,
+      fieldValueId: recordId,
+      key: recordId ?? idx,
       fieldId: it.form_field_id ?? it.field_id ?? field.id,
-      name: field.field_name ?? it.field_name ?? '',
-      description: field.field_desc ?? '',
-      type: field.data_type ?? it.data_type ?? '',
+      name: field.field_name ?? it.field_name ?? it.name ?? '',
+      description: field.field_desc ?? it.field_desc ?? it.description ?? '',
+      type: field.data_type ?? it.data_type ?? it.type ?? '',
       required: field.is_required,
-      order: field.order_position ?? idx,
-      value: it.value ?? '',
-      fileName: it.original_name ?? upload.original_name ?? '',
-      size: it.size ?? upload.size ?? null,
-      uploadedAt: it.updated_at ?? it.created_at ?? null,
+      order: field.order_position ?? it.order_position ?? idx,
+      value: rawVal,
+      url: rawFileUrl,
+      fileName:
+        it.original_name ??
+        it.file_name ??
+        upload.original_name ??
+        upload.file_name ??
+        '',
+      size: it.size ?? it.file_size ?? upload.size ?? null,
+      uploadedAt: it.updated_at ?? it.created_at ?? upload.created_at ?? null,
     }
   })
 
@@ -271,20 +620,14 @@ export function normalizeMyPengajuan(data) {
     event: normalizeEvent(d.yudisium_event ?? d.event),
     submittedAt: d.submitted_at ?? d.created_at ?? null,
     updatedAt: d.updated_at ?? null,
-    catatan:
-      d.catatan_koreksi_mahasiswa ??
-      d.catatan_revisi ??
-      d.catatan_revisi_mahasiswa ??
-      d.catatan ??
-      d.revision_note ??
-      '',
+    catatan: extractRevisionNote(d),
     fieldValues,
+    dataBeritaAcara: d.data_berita_acara ?? null,
     beritaAcaraId: d.berita_acara_id ?? ba?.id ?? null,
     beritaAcaraStatus: ba?.status ?? d.berita_acara_status ?? null,
   }
 }
 
-/* ---------------- Status Skorsing (berdasarkan keputusan T-07, T-15, T-23) ---------------- */
 export function formatSuspensionDate(date) {
   if (!date) return ''
   try {
@@ -301,13 +644,14 @@ export function formatSuspensionDate(date) {
 export function getSuspensionInfo(user = null, pengajuan = null) {
   const raw = pengajuan?.raw ?? pengajuan ?? {}
   const u = user ?? {}
+  const baData = raw?.data_berita_acara ?? pengajuan?.dataBeritaAcara ?? {}
 
-  // Keputusan T-15: status nonaktif akun menggunakan kolom users.is_active
   const isSuspended = Boolean(
     u?.is_active === false ||
       u?.is_active === 0 ||
       raw?.is_suspended === true ||
-      raw?.is_skorsing === true
+      raw?.is_skorsing === true ||
+      baData?.is_skorsing === true
   )
 
   const hasSubmission = Boolean(
@@ -327,7 +671,6 @@ export function getSuspensionInfo(user = null, pengajuan = null) {
   }
 }
 
-/* ---------------- Tahap status (dipakai Dashboard) ---------------- */
 const AFTER_STAFF = [
   'student_revision_requested',
   'waiting_student_confirmation',
@@ -335,7 +678,7 @@ const AFTER_STAFF = [
   'final_checked_akademik',
   'completed',
 ]
-const AFTER_STUDENT = ['confirmed_by_student', 'final_checked_akademik', 'completed']
+const AFTER_STUDENT = ['confirmed_by_student', 'completed']
 
 function flags(p) {
   const s = p?.status
@@ -345,7 +688,12 @@ function flags(p) {
   const inBA = Boolean(p?.beritaAcaraId) || ba === 'diajukan'
   const staffVerified = AFTER_STAFF.includes(s) || approvedKaprodi || inBA
   const studentConfirmed = AFTER_STUDENT.includes(s) || approvedKaprodi
-  const draftAvailable = s === 'waiting_student_confirmation' || studentConfirmed
+  const draftAvailable =
+    s === 'waiting_student_confirmation' ||
+    s === 'final_checked_akademik' ||
+    studentConfirmed ||
+    Boolean(p?.dataBeritaAcara) ||
+    inBA
   return { completed, approvedKaprodi, inBA, staffVerified, studentConfirmed, draftAvailable }
 }
 
@@ -374,8 +722,6 @@ export function buildYudisiumStatus(p) {
   }
 }
 
-/* ---------------- Tracking 7 langkah (halaman Pelacakan) ---------------- */
-// mode: 'normal' | 'revisi' | 'disetujui' | 'skorsing'
 export function trackingState(p, user = null) {
   const susp = getSuspensionInfo(user, p)
   if (susp.isSuspended) {
@@ -390,11 +736,13 @@ export function trackingState(p, user = null) {
   const s = p.status
   if (f.completed) return { step: 7, mode: 'disetujui', canEdit: false }
   if (f.approvedKaprodi) return { step: 5, mode: 'normal', canEdit: false }
-  if (f.inBA || s === 'final_checked_akademik' || s === 'confirmed_by_student') {
+  if (f.inBA || s === 'confirmed_by_student') {
     return { step: 4, mode: 'normal', canEdit: false }
   }
   if (s === 'student_revision_requested') return { step: 3, mode: 'revisi', canEdit: false }
-  if (s === 'waiting_student_confirmation') return { step: 3, mode: 'normal', canEdit: false }
+  if (s === 'waiting_student_confirmation' || s === 'final_checked_akademik') {
+    return { step: 3, mode: 'normal', canEdit: false }
+  }
   return { step: 2, mode: 'normal', canEdit: s === 'submitted' }
 }
 
@@ -402,7 +750,6 @@ export function trackingDates(p) {
   return { 1: p?.submittedAt ? formatDate(p.submittedAt) : '' }
 }
 
-/* ---------------- Tampilan halaman Berita Acara mahasiswa ---------------- */
 export function beritaAcaraViewState(p, user = null) {
   const susp = getSuspensionInfo(user, p)
   if (susp.isSuspended) {
@@ -411,13 +758,14 @@ export function beritaAcaraViewState(p, user = null) {
   if (!p) return '1'
   const f = flags(p)
   if (f.completed) return '5'
-  if (p.status === 'waiting_student_confirmation') return '2'
+  if (p.status === 'waiting_student_confirmation' || p.status === 'final_checked_akademik') {
+    return '2'
+  }
   if (p.status === 'student_revision_requested') return '4B'
   if (f.studentConfirmed) return '4A'
   return '1'
 }
 
-/* ---------------- Rekap penilaian (GET /api/pengajuan/me/rekap) ---------------- */
 export const REKAP_FIELDS = [
   ['ipk', 'IPK'],
   ['persen_nilai_d', 'Persentase Nilai D (%)'],
@@ -437,12 +785,39 @@ const esc = (v) =>
     .replace(/>/g, '&gt;')
 
 export function buildRekapHtml(rekap, identity = {}) {
-  const src = rekap?.penilaian ?? rekap?.data_penilaian ?? rekap ?? {}
+  const payload = rekap?.data && typeof rekap.data === 'object' ? rekap.data : rekap
+  const mhs = Array.isArray(payload?.mahasiswa)
+    ? payload.mahasiswa.find(
+        (m) =>
+          (identity.nim && String(m?.nomor_induk || '').trim() === String(identity.nim).trim()) ||
+          (identity.nama &&
+            String(m?.nama || '').trim().toLowerCase() === String(identity.nama).trim().toLowerCase())
+      ) || payload.mahasiswa[0]
+    : null
+
+  const src =
+    mhs?.penilaian ??
+    payload?.penilaian ??
+    payload?.data_penilaian ??
+    payload?.data_berita_acara ??
+    payload ??
+    {}
+
+  const resolvedNama = mhs?.nama ?? payload?.nama ?? identity.nama ?? '-'
+  const resolvedNim = mhs?.nomor_induk ?? payload?.nomor_induk ?? identity.nim ?? '-'
+  const resolvedProdi =
+    payload?.program_studi?.nama_prodi ??
+    payload?.program_studi?.nama ??
+    mhs?.program_studi?.nama_prodi ??
+    identity.prodi ??
+    '-'
+
   const rows = REKAP_FIELDS.map(([key, label]) => {
     let v = src[key]
     if (typeof v === 'boolean') v = v ? 'Ya' : 'Tidak'
     return `<tr><td>${esc(label)}</td><td>${v === undefined || v === null || v === '' ? '-' : esc(v)}</td></tr>`
   }).join('')
+
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     body{font-family:Georgia,serif;margin:32px;color:#111}
     h2{text-align:center;margin:0 0 4px} p.sub{text-align:center;margin:0 0 24px;color:#555;font-size:13px}
@@ -451,9 +826,9 @@ export function buildRekapHtml(rekap, identity = {}) {
   </style></head><body>
     <h2>REKAP DATA PENILAIAN YUDISIUM</h2><p class="sub">Draft untuk dikonfirmasi mahasiswa</p>
     <table>
-      <tr><td>Nama</td><td>${esc(identity.nama)}</td></tr>
-      <tr><td>NIM</td><td>${esc(identity.nim)}</td></tr>
-      <tr><td>Program Studi</td><td>${esc(identity.prodi)}</td></tr>
+      <tr><td>Nama</td><td>${esc(resolvedNama)}</td></tr>
+      <tr><td>NIM</td><td>${esc(resolvedNim)}</td></tr>
+      <tr><td>Program Studi</td><td>${esc(resolvedProdi)}</td></tr>
     </table>
     <table>${rows}</table>
   </body></html>`
@@ -464,4 +839,70 @@ export function formatBytes(bytes) {
   const n = Number(bytes)
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${Math.max(1, Math.round(n / 1024))} KB`
+}
+
+function extractRevisionNote(d = {}) {
+  if (!d || typeof d !== 'object') return ''
+
+  const directCandidates = [
+    d.catatan_koreksi_mahasiswa,
+    d.catatan_revisi,
+    d.catatan_revisi_mahasiswa,
+    d.catatan_pengembalian,
+    d.catatan_admin,
+    d.catatan_staf,
+    d.catatan_verifikasi,
+    d.catatan_penolakan,
+    d.alasan_revisi,
+    d.alasan_pengembalian,
+    d.alasan_penolakan,
+    d.keterangan_revisi,
+    d.keterangan_pengembalian,
+    d.catatan,
+    d.revision_note,
+    d.revision_notes,
+    d.return_note,
+    d.reject_reason,
+    d.reason,
+    d.note,
+    d.notes,
+    d.komentar,
+    d.message,
+  ]
+
+  for (const val of directCandidates) {
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim()
+    }
+  }
+
+  const nestedSources = [
+    d.verifikasi,
+    d.latest_verifikasi,
+    d.last_log,
+    ...(Array.isArray(d.riwayat_status) ? [...d.riwayat_status].reverse() : []),
+    ...(Array.isArray(d.logs) ? [...d.logs].reverse() : []),
+    ...(Array.isArray(d.histories) ? [...d.histories].reverse() : []),
+    ...(Array.isArray(d.verifikasi_logs) ? [...d.verifikasi_logs].reverse() : []),
+  ]
+
+  for (const item of nestedSources) {
+    if (!item || typeof item !== 'object') continue
+    const nestedNote =
+      item.catatan_koreksi_mahasiswa ??
+      item.catatan_revisi ??
+      item.catatan_pengembalian ??
+      item.catatan ??
+      item.alasan ??
+      item.keterangan ??
+      item.note ??
+      item.notes ??
+      item.komentar ??
+      ''
+    if (typeof nestedNote === 'string' && nestedNote.trim()) {
+      return nestedNote.trim()
+    }
+  }
+
+  return ''
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Component, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   FileCode,
@@ -20,11 +20,112 @@ import Sidebar from '../../components/Sidebar'
 import { getUser, clearUser, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
 import { normalizeProdi } from '../../services/normalize'
-import {
-  listProgramStudi,
-  getBeritaAcaraTemplate,
-  updateBeritaAcaraTemplate
-} from '../../services/adminAPI'
+
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8001/api').replace(/\/+$/, '')
+
+function getAuthToken() {
+  const u = getUser()
+  const directCandidates = [
+    u?.token,
+    u?.access_token,
+    u?.api_token,
+    u?.data?.token,
+    u?.data?.access_token,
+    sessionStorage.getItem('siyudis_token'),
+    localStorage.getItem('siyudis_token'),
+    sessionStorage.getItem('token'),
+    sessionStorage.getItem('auth_token'),
+    sessionStorage.getItem('access_token'),
+    localStorage.getItem('token'),
+    localStorage.getItem('auth_token'),
+    localStorage.getItem('access_token'),
+    localStorage.getItem('api_token'),
+  ]
+
+  for (const raw of directCandidates) {
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim().replace(/^Bearer\s+/i, '')
+    }
+  }
+
+  for (const store of [sessionStorage, localStorage]) {
+    for (let i = 0; i < store.length; i += 1) {
+      const k = store.key(i) || ''
+      const raw = store.getItem(k) || ''
+      if (!raw) continue
+      try {
+        const parsed = JSON.parse(raw)
+        const nested = parsed?.token || parsed?.access_token || parsed?.data?.token
+        if (typeof nested === 'string' && nested.trim()) {
+          return nested.trim().replace(/^Bearer\s+/i, '')
+        }
+      } catch {
+        if (k.toLowerCase().includes('token') && raw.trim()) {
+          return raw.trim().replace(/^Bearer\s+/i, '')
+        }
+      }
+    }
+  }
+
+  return ''
+}
+
+async function apiRequest(method, path, body = null) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`
+  const token = getAuthToken()
+  const headers = { Accept: 'application/json' }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  if (body !== null) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  const res = await fetch(`${API_BASE}${cleanPath}`, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(data?.message || `HTTP ${res.status}`)
+    err.response = { status: res.status, data }
+    throw err
+  }
+  return { data }
+}
+
+class PageErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="m-6 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-800 space-y-3">
+          <p className="font-bold text-sm">Terjadi kesalahan saat menampilkan halaman template.</p>
+          <p className="font-mono text-[11px] text-rose-700">
+            {String(this.state.error?.message || this.state.error)}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="rounded-xl border border-rose-300 bg-white px-4 py-2 font-bold text-rose-700 hover:bg-rose-100"
+          >
+            Muat Ulang Tampilan
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 // ==========================================
 // PROFILE AVATAR & DROPDOWN
@@ -107,18 +208,20 @@ function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfile
 }
 
 // ==========================================
-// PLACEHOLDER
+// PLACEHOLDER & KONSTANTA
 // ==========================================
 const FALLBACK_PLACEHOLDERS = [
-  'prodi', 'periode', 'nomor_surat', 'tanggal_surat', 'tabel_mahasiswa',
-  'ttd_kaprodi', 'ttd_manit', 'ttd_kadep', 'nama_kaprodi', 'nama_manit', 'nama_kadep'
-]
-
-const FALLBACK_PRODIS = [
-  { id: 'trpl', kode: 'TRPL', nama: 'Teknologi Rekayasa Perangkat Lunak' },
-  { id: 'tri', kode: 'TRI', nama: 'Teknologi Rekayasa Internet' },
-  { id: 'trik', kode: 'TRIK', nama: 'Teknologi Rekayasa Instrumentasi dan Kontrol' },
-  { id: 'tre', kode: 'TRE', nama: 'Teknologi Rekayasa Elektro' }
+  'prodi',
+  'periode',
+  'nomor_surat',
+  'tanggal_surat',
+  'tabel_mahasiswa',
+  'ttd_kaprodi',
+  'ttd_manit',
+  'ttd_kadep',
+  'nama_kaprodi',
+  'nama_manit',
+  'nama_kadep'
 ]
 
 const PLACEHOLDER_INFO = {
@@ -126,7 +229,12 @@ const PLACEHOLDER_INFO = {
   periode: { label: 'Periode Yudisium', source: 'manual', sample: 'Genap 2025/2026' },
   nomor_surat: { label: 'Nomor Surat', source: 'manual', sample: 'BA/001/DTEDI/2026' },
   tanggal_surat: { label: 'Tanggal Surat', source: 'manual', sample: '15 Oktober 2026' },
-  tabel_mahasiswa: { label: 'Tabel Mahasiswa (identitas + data penilaian)', source: 'sistem', sample: '<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>No</th><th>Nama</th><th>NIM</th><th>IPK</th></tr><tr><td>1</td><td>Contoh Mahasiswa</td><td>22/000000/SV/00000</td><td>3,75</td></tr></table>' },
+  tabel_mahasiswa: {
+    label: 'Tabel Mahasiswa (identitas + data penilaian)',
+    source: 'sistem',
+    sample:
+      '<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>No</th><th>Nama</th><th>NIM</th><th>IPK</th></tr><tr><td>1</td><td>Contoh Mahasiswa</td><td>22/000000/SV/00000</td><td>3,75</td></tr></table>'
+  },
   ttd_kaprodi: { label: 'Tanda Tangan Kaprodi', source: 'ttd', sample: '[TTD]' },
   ttd_manit: { label: 'Tanda Tangan Manit (Ketua Rapat Pleno)', source: 'ttd', sample: '[TTD]' },
   ttd_kadep: { label: 'Tanda Tangan Kadep', source: 'ttd', sample: '[TTD]' },
@@ -171,7 +279,7 @@ function hasBinaryControlChars(content) {
   return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/.test(String(content || ''))
 }
 
-function renderPreview(html, allowed) {
+function renderPreviewLocal(html, allowed) {
   return allowed.reduce(
     (out, name) => out.split(`{{${name}}}`).join(PLACEHOLDER_INFO[name]?.sample ?? `[${name}]`),
     html
@@ -184,14 +292,30 @@ function resolveProdiList(rawList) {
     : Array.isArray(rawList?.data)
       ? rawList.data
       : []
-  const normalized = arr.map(normalizeProdi).filter((p) => p && (p.id || p.nama))
-  return normalized.length > 0 ? normalized : FALLBACK_PRODIS
+  return arr.map(normalizeProdi).filter((p) => p && (p.id || p.nama))
+}
+
+async function fetchProgramStudiList() {
+  let lastErr = null
+  for (const endpoint of ['/program-studi', '/super-admin/program-studi', '/admin/program-studi']) {
+    try {
+      const res = await apiRequest('GET', endpoint)
+      const list = resolveProdiList(res?.data)
+      if (list.length > 0) return { list, error: '' }
+    } catch (err) {
+      lastErr = err
+    }
+  }
+  return {
+    list: [],
+    error: lastErr ? errorMessage(lastErr, 'Gagal memuat program studi') : 'Daftar program studi tidak ditemukan dari server.'
+  }
 }
 
 // ==========================================
 // MAIN PAGE: TEMPLATE BERITA ACARA
 // ==========================================
-export default function SuperAdminTemplateBeritaAcara() {
+function TemplateBeritaAcaraContent() {
   const navigate = useNavigate()
   const currentUser = getUser()
   const [profileOpen, setProfileOpen] = useState(false)
@@ -209,18 +333,20 @@ export default function SuperAdminTemplateBeritaAcara() {
 
   const textareaRef = useRef(null)
 
-  const [viewMode, setViewMode] = useState('list') // 'list' | 'mapping'
+  const [viewMode, setViewMode] = useState('list')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [toast, setToast] = useState(null) // { type, text }
+  const [toast, setToast] = useState(null)
 
-  const [prodiTemplates, setProdiTemplates] = useState([]) // [{ prodi, template, allowed, error }]
+  const [prodiTemplates, setProdiTemplates] = useState([])
   const [selectedId, setSelectedId] = useState(null)
 
-  const [editItem, setEditItem] = useState(null) // item yang sedang diedit
+  const [editItem, setEditItem] = useState(null)
   const [draft, setDraft] = useState('')
-  const [editTab, setEditTab] = useState('Kode') // 'Kode' | 'Pratinjau'
+  const [editTab, setEditTab] = useState('Kode')
+  const [previewHtml, setPreviewHtml] = useState('')
+  const [previewLoading, setPreviewLoading] = useState(false)
   const [formError, setFormError] = useState('')
 
   const showToast = (type, text) => {
@@ -228,55 +354,119 @@ export default function SuperAdminTemplateBeritaAcara() {
     setTimeout(() => setToast(null), 5000)
   }
 
-  const loadAll = useCallback(
-    () =>
-      listProgramStudi()
-        .catch(() => FALLBACK_PRODIS)
-        .then((list) => {
-          const prodis = resolveProdiList(list)
-          return Promise.all(
-            prodis.map((prodi) =>
-              getBeritaAcaraTemplate(prodi.id)
-                .then((data) => {
-                  const payload = data?.data ?? data
-                  return {
-                    prodi,
-                    template: payload?.template ?? payload?.berita_acara_template ?? null,
-                    allowed: (payload?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS).map(stripBraces)
-                  }
-                })
-                .catch(() => ({
-                  prodi,
-                  template: null,
-                  allowed: FALLBACK_PLACEHOLDERS
-                }))
-            )
-          )
+  const loadAll = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const { list: prodis, error: prodiErr } = await fetchProgramStudiList()
+
+      if (prodis.length === 0) {
+        setProdiTemplates([])
+        setLoadError(prodiErr)
+        return
+      }
+
+      const items = await Promise.all(
+        prodis.map(async (prodi) => {
+          try {
+            const res = await apiRequest('GET', `/admin/program-studi/${prodi.id}/berita-acara-template`)
+            const payload = res?.data?.data ?? res?.data ?? {}
+            const allowedRaw = payload?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS
+            const allowed =
+              Array.isArray(allowedRaw) && allowedRaw.length > 0
+                ? allowedRaw.map(stripBraces)
+                : FALLBACK_PLACEHOLDERS
+
+            return {
+              prodi,
+              template: payload?.template ?? payload?.berita_acara_template ?? null,
+              statusTemplate: payload?.status_template ?? null,
+              versi: payload?.versi ?? payload?.berita_acara_template_versi ?? null,
+              allowed,
+              error: ''
+            }
+          } catch (err) {
+            return {
+              prodi,
+              template: null,
+              statusTemplate: null,
+              versi: null,
+              allowed: FALLBACK_PLACEHOLDERS,
+              error: errorMessage(err, 'Gagal memuat template prodi')
+            }
+          }
         })
-        .then((items) => {
-          setProdiTemplates(items)
-          setLoadError('')
-        })
-        .catch((err) => setLoadError(errorMessage(err, 'Gagal memuat program studi')))
-        .finally(() => setLoading(false)),
-    []
-  )
+      )
+
+      setProdiTemplates(items)
+    } catch (err) {
+      setProdiTemplates([])
+      setLoadError(errorMessage(err, 'Gagal memuat daftar program studi'))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     loadAll()
   }, [loadAll])
 
-  const selectedItem = prodiTemplates.find((i) => i.prodi.id === selectedId) || null
+  const selectedItem = useMemo(
+    () => prodiTemplates.find((i) => i.prodi.id === selectedId) || null,
+    [prodiTemplates, selectedId]
+  )
+
   const hasTemplate = (item) => Boolean(item.template && String(item.template).trim())
 
   const usedPlaceholders = useMemo(() => {
     if (!selectedItem?.template) return new Set()
-    return new Set([...selectedItem.template.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].map((m) => m[1]))
+    return new Set(
+      [...selectedItem.template.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)].map((m) => m[1].toLowerCase())
+    )
   }, [selectedItem])
+
+  useEffect(() => {
+    if (!editItem || editTab !== 'Pratinjau') return
+    let active = true
+
+    const fetchServerPreview = async () => {
+      setPreviewLoading(true)
+      try {
+        const res = await apiRequest(
+          'POST',
+          `/admin/program-studi/${editItem.prodi.id}/berita-acara-template/preview`,
+          { template: draft }
+        )
+        const serverHtml = res?.data?.html ?? res?.data?.data?.html
+        if (active) {
+          setPreviewHtml(
+            typeof serverHtml === 'string' && serverHtml.trim()
+              ? serverHtml
+              : renderPreviewLocal(draft, editItem.allowed)
+          )
+        }
+      } catch {
+        if (active) {
+          setPreviewHtml(renderPreviewLocal(draft, editItem.allowed))
+        }
+      } finally {
+        if (active) {
+          setPreviewLoading(false)
+        }
+      }
+    }
+
+    fetchServerPreview()
+    return () => {
+      active = false
+    }
+  }, [editItem, editTab, draft])
 
   const openEditor = (item, initialTab = 'Kode') => {
     setEditItem(item)
-    setDraft(item.template || SAMPLE_TEMPLATE)
+    const initialDraft = item.template || SAMPLE_TEMPLATE
+    setDraft(initialDraft)
+    setPreviewHtml(renderPreviewLocal(initialDraft, item.allowed))
     setEditTab(initialTab)
     setFormError('')
   }
@@ -284,6 +474,7 @@ export default function SuperAdminTemplateBeritaAcara() {
   const closeEditor = () => {
     setEditItem(null)
     setDraft('')
+    setPreviewHtml('')
     setFormError('')
   }
 
@@ -335,25 +526,36 @@ export default function SuperAdminTemplateBeritaAcara() {
 
   const validateDraft = (allowed) => {
     if (!draft.trim()) return 'Template tidak boleh kosong.'
-    if (hasBinaryControlChars(draft)) return 'Template mengandung karakter biner/tidak valid dan tidak dapat disimpan.'
-    if (/<script/i.test(draft)) return 'Template tidak boleh mengandung tag <script>.'
+    if (hasBinaryControlChars(draft)) {
+      return 'Template mengandung karakter biner/tidak valid dan tidak dapat disimpan.'
+    }
+    if (/<script/i.test(draft)) {
+      return 'Template tidak boleh mengandung tag <script>.'
+    }
     const unknown = [...draft.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/gi)]
-      .map((m) => m[1])
+      .map((m) => m[1].toLowerCase())
       .filter((name) => !allowed.includes(name))
-    if (unknown.length) return `Placeholder tidak dikenali: ${[...new Set(unknown)].map((n) => `{{${n}}}`).join(', ')}`
+    if (unknown.length) {
+      return `Placeholder tidak dikenali: ${[...new Set(unknown)].map((n) => `{{${n}}}`).join(', ')}`
+    }
     return ''
   }
 
   const handleSave = async () => {
+    if (!editItem) return
     const problem = validateDraft(editItem.allowed)
     if (problem) return setFormError(problem)
+
     setSaving(true)
     setFormError('')
     try {
-      await updateBeritaAcaraTemplate(editItem.prodi.id, draft)
+      await apiRequest('PUT', `/admin/program-studi/${editItem.prodi.id}/berita-acara-template`, {
+        template: draft
+      })
+      const targetProdiNama = editItem.prodi.nama
       await loadAll()
       closeEditor()
-      showToast('success', `Template Berita Acara ${editItem.prodi.nama} berhasil disimpan.`)
+      showToast('success', `Template Berita Acara ${targetProdiNama} berhasil disimpan.`)
     } catch (err) {
       setFormError(errorMessage(err, 'Gagal menyimpan template'))
     } finally {
@@ -361,7 +563,6 @@ export default function SuperAdminTemplateBeritaAcara() {
     }
   }
 
-  // HEADER BAR DENGAN PADDING RESPONSIVE AGAR TIDAK TERTUTUP HAMBURGER
   const headerBar = (
     <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-[#E2E8F0] bg-white px-4 lg:px-8 pl-14 lg:pl-8">
       <div>
@@ -422,7 +623,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                 {toast.type === 'success' ? <Check size={16} /> : <AlertCircle size={16} />}
                 <span>{toast.text}</span>
               </div>
-              <button onClick={() => setToast(null)}>
+              <button type="button" onClick={() => setToast(null)}>
                 <X size={14} />
               </button>
             </div>
@@ -432,10 +633,8 @@ export default function SuperAdminTemplateBeritaAcara() {
             <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">
               <span>{loadError}</span>
               <button
-                onClick={() => {
-                  setLoading(true)
-                  loadAll()
-                }}
+                type="button"
+                onClick={loadAll}
                 className="rounded-lg bg-white px-3 py-1.5 font-bold border border-rose-200"
               >
                 Coba lagi
@@ -443,7 +642,6 @@ export default function SuperAdminTemplateBeritaAcara() {
             </div>
           )}
 
-          {/* VIEW 1: DAFTAR TEMPLATE */}
           {viewMode === 'list' && (
             <>
               <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-100">
@@ -457,7 +655,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Template per Program Studi</h3>
                   <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-                    Setiap prodi memiliki format Berita Acara tersendiri. Kolom di template diisi otomatis dari data identitas mahasiswa, 9 data penilaian staf akademik, serta nomor surat/tanggal/periode yang diisi manual saat generate.
+                    Setiap prodi memiliki format Berita Acara tersendiri. Kolom di template diisi otomatis dari data identitas mahasiswa, data penilaian staf akademik, serta nomor surat/tanggal/periode yang diisi manual saat generate.
                   </p>
                 </div>
 
@@ -475,16 +673,24 @@ export default function SuperAdminTemplateBeritaAcara() {
                           className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 space-y-4 hover:border-slate-300 transition"
                         >
                           <div className="space-y-3">
-                            <div className="flex items-start justify-between">
+                            <div className="flex items-start justify-between gap-2">
                               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
                                 <FileCode size={20} />
                               </div>
                               <span
                                 className={`rounded-full px-3 py-1 text-[10px] font-bold ${
-                                  active ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                  item.error
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : active
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-amber-50 text-amber-700'
                                 }`}
                               >
-                                {active ? 'Template Aktif' : 'Belum Diatur'}
+                                {item.error
+                                  ? 'Gagal Memuat'
+                                  : active
+                                    ? `Template Aktif${item.versi ? ` (v${item.versi})` : ''}`
+                                    : 'Belum Diatur'}
                               </span>
                             </div>
 
@@ -495,6 +701,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                               ) : active ? (
                                 <p className="text-[11px] text-slate-400 mt-0.5">
                                   {item.template.length.toLocaleString('id-ID')} karakter HTML
+                                  {item.statusTemplate ? ` • Status: ${item.statusTemplate}` : ''}
                                 </p>
                               ) : (
                                 <div className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-700 font-medium">
@@ -514,7 +721,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                           </div>
 
                           <div className="space-y-3 pt-2">
-                            {active && (
+                            {active && !item.error && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -526,8 +733,8 @@ export default function SuperAdminTemplateBeritaAcara() {
                                 <ChevronRight size={16} /> Lihat Pemetaan Placeholder ({item.allowed.length})
                               </button>
                             )}
-                            <div className={active ? 'grid grid-cols-2 gap-2.5' : ''}>
-                              {active && (
+                            <div className={active && !item.error ? 'grid grid-cols-2 gap-2.5' : ''}>
+                              {active && !item.error && (
                                 <button
                                   type="button"
                                   onClick={() => openEditor(item, 'Pratinjau')}
@@ -555,7 +762,6 @@ export default function SuperAdminTemplateBeritaAcara() {
             </>
           )}
 
-          {/* VIEW 2: PEMETAAN PLACEHOLDER */}
           {viewMode === 'mapping' && selectedItem && (
             <div className="space-y-4">
               <button
@@ -643,7 +849,6 @@ export default function SuperAdminTemplateBeritaAcara() {
         </main>
       </div>
 
-      {/* MODAL: EDITOR TEMPLATE */}
       {editItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 space-y-4">
@@ -652,7 +857,7 @@ export default function SuperAdminTemplateBeritaAcara() {
                 <h3 className="text-base font-bold text-slate-900">Template Berita Acara</h3>
                 <p className="text-[11px] text-slate-400">{editItem.prodi.nama}</p>
               </div>
-              <button onClick={closeEditor} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
+              <button type="button" onClick={closeEditor} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
                 <X size={18} />
               </button>
             </div>
@@ -715,11 +920,15 @@ export default function SuperAdminTemplateBeritaAcara() {
                   </div>
                 </div>
               </>
+            ) : previewLoading ? (
+              <div className="flex h-[420px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-400">
+                <Loader2 size={16} className="animate-spin" /> Memuat pratinjau...
+              </div>
             ) : (
               <iframe
                 title="Pratinjau template"
                 sandbox=""
-                srcDoc={renderPreview(draft, editItem.allowed)}
+                srcDoc={previewHtml}
                 className="h-[420px] w-full rounded-xl border border-slate-200 bg-white"
               />
             )}
@@ -749,12 +958,20 @@ export default function SuperAdminTemplateBeritaAcara() {
                 onClick={handleSave}
                 className="flex items-center gap-1.5 rounded-xl bg-[#0B3A68] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#072F57] transition shadow-2xs disabled:opacity-60"
               >
-                {saving && <Loader2 size={13} className="animate-spin" />} Simpan & Aktifkan
+                {saving && <Loader2 size={13} className="animate-spin" />} Simpan &amp; Aktifkan
               </button>
             </div>
           </div>
         </div>
       )}
     </div>
+  )
+}
+
+export default function TemplateBeritaAcara() {
+  return (
+    <PageErrorBoundary>
+      <TemplateBeritaAcaraContent />
+    </PageErrorBoundary>
   )
 }

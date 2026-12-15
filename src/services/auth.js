@@ -78,6 +78,32 @@ export function updateUser(updatedUserData) {
   return newUser
 }
 
+// Memuat ulang profil & roles terbaru dari GET /api/me (dipakai saat role akun sendiri berubah)
+export async function refreshMe() {
+  const token = getToken()
+  if (!token) return null
+
+  const response = await fetch(`${API_URL}/me`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!response.ok) {
+    throw new Error('Gagal memuat ulang data pengguna')
+  }
+
+  const data = await response.json()
+  const freshUser = data?.user ?? data?.data ?? data
+  if (freshUser && typeof freshUser === 'object') {
+    saveUser(freshUser)
+    return freshUser
+  }
+  return getUser()
+}
+
 // =========================================================
 // ROLE HELPERS (MULTI-ROLE: SUPER ADMIN + STAF AKADEMIK)
 // =========================================================
@@ -93,27 +119,25 @@ export function roleCategory(name = '') {
   return null
 }
 
-// Mengambil semua role milik user (mendukung single role maupun array roles/role_names)
+// Mengambil semua role milik user berdasarkan array `roles` dari BE (fallback ke `role` jika belum ada `roles`)
 export function getUserRoles(user) {
   if (!user) return []
   const rawList = []
 
-  if (Array.isArray(user.roles)) {
+  if (Array.isArray(user.roles) && user.roles.length > 0) {
     rawList.push(...user.roles)
-  } else if (user.roles && typeof user.roles === 'object') {
+  } else if (user.roles && typeof user.roles === 'object' && !Array.isArray(user.roles)) {
     rawList.push(user.roles)
-  }
-
-  if (Array.isArray(user.role_names)) {
-    rawList.push(...user.role_names)
-  }
-
-  if (user.role) {
-    rawList.push(user.role)
-  }
-
-  if (user.role_name) {
-    rawList.push(user.role_name)
+  } else {
+    if (Array.isArray(user.role_names) && user.role_names.length > 0) {
+      rawList.push(...user.role_names)
+    }
+    if (user.role) {
+      rawList.push(user.role)
+    }
+    if (user.role_name) {
+      rawList.push(user.role_name)
+    }
   }
 
   const categories = rawList

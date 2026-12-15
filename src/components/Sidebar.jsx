@@ -40,14 +40,12 @@ export default function Sidebar({
   const isInSuperPath = location.pathname.startsWith('/super-admin')
   const isInAdminPath = location.pathname.startsWith('/admin')
 
-  // Area Super Admin hanya aktif bila berada di /super-admin/* atau prop superAdmin=true (dan punya role super_admin)
-  const canShowSuperArea = (isInSuperPath || superAdmin) && hasSuperRole
+  // Tampilkan menu Super Admin bila punya role super_admin (di area admin/super-admin atau prop superAdmin)
+  const showSuperSection = hasSuperRole && (isInSuperPath || isInAdminPath || superAdmin)
 
-  // Area Staf/Admin aktif bila berada di /admin/* atau prop admin=true (dan bukan area Super Admin)
-  const canShowStafArea =
-    !canShowSuperArea && (isInAdminPath || admin || (!isInSuperPath && hasStafRole))
-
-  const area = canShowSuperArea ? 'super' : canShowStafArea ? 'staf' : 'mahasiswa'
+  // Tampilkan menu operasional staf (/admin/*) bila punya role staf_akademik atau super_admin
+  const isStafOrSuperContext =
+    hasStafRole && (isInAdminPath || isInSuperPath || admin || superAdmin || hasSuperRole)
 
   const buildMenus = (base) => [
     { label: 'Dashboard', icon: Home, path: `${base}/dashboard` },
@@ -56,23 +54,22 @@ export default function Sidebar({
     { label: 'Panduan & Dokumen', icon: BookOpen, path: `${base}/panduan` },
   ]
 
-  const menus =
-    area === 'super'
-      ? [
-          ...buildMenus('/super-admin'),
-          {
-            label: 'Manajemen Role',
-            icon: Settings,
-            path: '/super-admin/management-role',
-            section: 'Super Admin',
-          },
-          { label: 'Form Pengajuan', icon: FileSpreadsheet, path: '/super-admin/form-management' },
-          { label: 'Template Berita Acara', icon: FileCode, path: '/super-admin/template-berita-acara' },
-          { label: 'Riwayat Perubahan', icon: History, path: '/super-admin/riwayat-perubahan' },
-        ]
-      : area === 'staf'
-      ? buildMenus('/admin')
-      : buildMenus('')
+  const baseMenus = isStafOrSuperContext ? buildMenus('/admin') : buildMenus('')
+
+  const menus = showSuperSection
+    ? [
+        ...baseMenus,
+        {
+          label: 'Manajemen Role',
+          icon: Settings,
+          path: '/super-admin/management-role',
+          section: 'Super Admin',
+        },
+        { label: 'Form Pengajuan', icon: FileSpreadsheet, path: '/super-admin/form-management' },
+        { label: 'Template Berita Acara', icon: FileCode, path: '/super-admin/template-berita-acara' },
+        { label: 'Riwayat Perubahan', icon: History, path: '/super-admin/riwayat-perubahan' },
+      ]
+    : baseMenus
 
   const handleNavigate = (path) => {
     navigate(path)
@@ -146,10 +143,16 @@ export default function Sidebar({
           <nav className="absolute inset-x-0 bottom-[24px] top-[132px] flex w-[295px] flex-col gap-[8px] overflow-y-auto px-[16px]">
             {menus.map((menu) => {
               const Icon = menu.icon
+              const legacySuperEquivalent = menu.path.startsWith('/admin/')
+                ? menu.path.replace('/admin/', '/super-admin/')
+                : null
 
               const active =
                 location.pathname === menu.path ||
-                location.pathname.startsWith(`${menu.path}/`)
+                location.pathname.startsWith(`${menu.path}/`) ||
+                (legacySuperEquivalent &&
+                  (location.pathname === legacySuperEquivalent ||
+                    location.pathname.startsWith(`${legacySuperEquivalent}/`)))
 
               return (
                 <div key={menu.path} className="flex flex-col gap-[8px]">

@@ -14,8 +14,8 @@ import {
 } from 'lucide-react'
 
 import Sidebar from '../../components/Sidebar'
-import { getUser, logout } from '../../services/auth'
-import { errorMessage } from '../../services/api'
+import { getUser, clearUser, logout } from '../../services/auth'
+import { api, errorMessage } from '../../services/api'
 import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminAPI'
 import { normalizePengajuan, normalizeProdi } from '../../services/normalize'
 
@@ -71,6 +71,43 @@ function formatWibDate(value) {
   return `${wibDate.getUTCDate()} ${months[wibDate.getUTCMonth()]} ${wibDate.getUTCFullYear()}`
 }
 
+function resolveActiveEvent(events = [], dashboardPayload = null) {
+  const fromDashboard =
+    dashboardPayload?.active_event ||
+    dashboardPayload?.activeEvent ||
+    dashboardPayload?.event_aktif ||
+    dashboardPayload?.periode_aktif
+
+  if (fromDashboard && typeof fromDashboard === 'object') {
+    return fromDashboard
+  }
+
+  if (!Array.isArray(events) || events.length === 0) return null
+
+  const explicit = events.find((e) => {
+    const status = String(e?.status || '').toLowerCase()
+    return (
+      e?.is_active === true ||
+      e?.is_active === 1 ||
+      e?.aktif === true ||
+      status === 'active' ||
+      status === 'open' ||
+      status === 'aktif'
+    )
+  })
+  if (explicit) return explicit
+
+  const now = Date.now()
+  return (
+    events.find((e) => {
+      const start = parseWibDate(e?.tgl_buka ?? e?.tgl_mulai)
+      const end = parseWibDate(e?.tgl_tutup ?? e?.tgl_selesai)
+      if (!start || !end) return false
+      return now >= start.getTime() && now <= end.getTime()
+    }) || null
+  )
+}
+
 function computeStats(items, prodis) {
   const count = (list, statuses) => list.filter((p) => statuses.includes(p.status)).length
   const summarize = (list) => ({
@@ -83,18 +120,17 @@ function computeStats(items, prodis) {
   })
 
   const byProdi = new Map()
-  prodis.forEach((p) => byProdi.set(String(p.id), { name: p.kode || p.nama, list: [] }))
+  prodis.forEach((p) => byProdi.set(String(p.id), { id: p.id, name: p.kode || p.nama, list: [] }))
   items.forEach((p) => {
     const key = String(p.prodiId ?? p.prodiKode)
-    if (!byProdi.has(key)) byProdi.set(key, { name: p.prodiKode, list: [] })
+    if (!byProdi.has(key)) byProdi.set(key, { id: p.prodiId ?? key, name: p.prodiKode, list: [] })
     byProdi.get(key).list.push(p)
   })
 
   const prodiList = [...byProdi.values()]
     .filter((g) => g.list.length > 0)
-    .map((g) => ({ name: g.name, ...summarize(g.list) }))
+    .map((g) => ({ id: g.id, name: g.name, ...summarize(g.list) }))
 
-  // Hitung prodi yang belum diterbitkan ke BA (draft prodi aktif)
   const activeDraftProdis = prodiList.filter((p) => p.total - p.inBA > 0)
   const readyProdisCount = activeDraftProdis.filter(
     (p) => p.verify === 0 && p.waiting === 0 && p.confirmed + p.final > 0
@@ -107,6 +143,15 @@ function computeStats(items, prodis) {
     activeDraftProdiCount: activeDraftProdis.length,
     readyProdisCount,
     waitingProdisCount,
+  }
+}
+
+async function fetchStafDashboardSummary() {
+  try {
+    const res = await api.get('/staf-akademik/dashboard')
+    return res?.data?.data ?? res?.data ?? null
+  } catch {
+    return null
   }
 }
 
@@ -123,7 +168,7 @@ function AdminDashboard() {
   const [stats, setStats] = useState(null)
   const [activeEvent, setActiveEvent] = useState(null)
 
-  const displayName = user?.nama || 'Staf Akademik'
+  const displayName = user?.nama || user?.name || 'Staf Akademik'
 
   useEffect(() => {
     let cancelled = false
@@ -131,13 +176,14 @@ function AdminDashboard() {
       listPengajuanStaf(),
       listProgramStudi().catch(() => []),
       listEvents().catch(() => []),
+      fetchStafDashboardSummary(),
     ])
-      .then(([pengajuan, prodis, events]) => {
+      .then(([pengajuan, prodis, events, dashboardSummary]) => {
         if (cancelled) return
-        setStats(computeStats(pengajuan.map(normalizePengajuan), prodis.map(normalizeProdi)))
-        const currentEvent =
-          events.find((e) => e.is_active || e.status === 'active' || e.status === 'open') || null
-        setActiveEvent(currentEvent)
+        const normalizedItems = Array.isArray(pengajuan) ? pengajuan.map(normalizePengajuan) : []
+        const normalizedProdis = Array.isArray(prodis) ? prodis.map(normalizeProdi) : []
+        setStats(computeStats(normalizedItems, normalizedProdis))
+        setActiveEvent(resolveActiveEvent(events, dashboardSummary))
       })
       .catch((err) => {
         if (!cancelled) setError(errorMessage(err, 'Gagal memuat ringkasan pengajuan'))
@@ -153,9 +199,14 @@ function AdminDashboard() {
   const hasSubmission = Boolean(stats && stats.all.total > 0)
 
   const handleLogout = async () => {
-    await logout()
-    setProfileOpen(false)
-    routerNavigate('/')
+    try {
+      await logout()
+    } catch {
+      clearUser()
+    } finally {
+      setProfileOpen(false)
+      routerNavigate('/')
+    }
   }
 
   return (
@@ -381,6 +432,7 @@ function ActiveDashboard({ navigate, stats }) {
                 verify={String(p.verify)}
                 waiting={String(p.waiting + p.confirmed)}
                 finish={String(p.final)}
+                onClick={() => navigate('/admin/pengajuan-yudisium')}
               />
             ))}
           </div>
@@ -595,9 +647,13 @@ function SummaryCard({ type, badge, title, description }) {
   )
 }
 
-function ProgramCard({ name, total, verify, waiting, finish }) {
+function ProgramCard({ name, total, verify, waiting, finish, onClick }) {
   return (
-    <div className="rounded-xl border border-[#E0E6EE] bg-white px-3 py-3">
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full rounded-xl border border-[#E0E6EE] bg-white px-3 py-3 text-left transition hover:border-[#B9D7FF] hover:shadow-xs"
+    >
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-bold text-[#26354A]">{name}</span>
 
@@ -611,7 +667,7 @@ function ProgramCard({ name, total, verify, waiting, finish }) {
         <MiniStat label="Tunggu" value={waiting} type="neutral" />
         <MiniStat label="Final" value={finish} type="success" />
       </div>
-    </div>
+    </button>
   )
 }
 

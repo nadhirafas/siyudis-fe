@@ -15,6 +15,7 @@ import {
   MinusCircle,
   CalendarClock,
   BadgeCheck,
+  CheckCircle2,
   Gavel,
   Info,
   Lock,
@@ -25,6 +26,7 @@ import {
   Loader2,
 } from 'lucide-react'
 
+import { fileUrl, openProtectedDocument } from '../../services/api'
 import { clearUser, logout } from '../../services/auth'
 import {
   formatBytes,
@@ -33,14 +35,10 @@ import {
   isWhatsappField,
   resolveDocumentBadges,
   resolveFieldOptions,
+  trackingState,
 } from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
-
-function renderDescription(description) {
-  if (typeof description !== 'string') return description
-  return linkifyText(description)
-}
 
 function linkifyText(text) {
   const urlRegex = /(https?:\/\/[^\s]+)/g
@@ -63,6 +61,73 @@ function linkifyText(text) {
       </Fragment>
     )
   })
+}
+
+function renderDescription(description) {
+  if (!description) return null
+  if (typeof description !== 'string') return description
+
+  const lines = description
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  if (lines.length === 0) return null
+
+  return (
+    <div className="space-y-1 text-xs leading-5 text-slate-600">
+      {lines.map((line, i) => {
+        const isBullet = line.startsWith('•') || line.startsWith('-')
+        const cleanLine = isBullet ? line.replace(/^[•-]\s*/, '') : line
+        const boldMatch = cleanLine.match(
+          /^(Angkatan\s+\d{4}\s*&\s*(?:sebelumnya|seterusnya)\s*:|Ketentuan\s*:)(.*)$/i
+        )
+
+        if (isBullet) {
+          return (
+            <div key={i} className="flex items-start gap-1.5 pl-0.5">
+              <span className="mt-[1px] select-none text-slate-600">•</span>
+              <span>{linkifyText(cleanLine)}</span>
+            </div>
+          )
+        }
+
+        if (boldMatch) {
+          return (
+            <p key={i}>
+              <strong className="font-semibold text-slate-800">{boldMatch[1]}</strong>
+              {linkifyText(boldMatch[2])}
+            </p>
+          )
+        }
+
+        return <p key={i}>{linkifyText(cleanLine)}</p>
+      })}
+    </div>
+  )
+}
+
+function getBadgeStyleClass(badgeText) {
+  const text = String(badgeText || '').trim().toLowerCase()
+  const isOptional = text.includes('opsional') || text.includes('optional')
+  if (isOptional) {
+    return 'bg-[#E2E8F0] text-[#475569]'
+  }
+  return 'bg-[#f3e6ae] text-[#8a6b00]'
+}
+
+function resolveDocumentPreviewUrl(file) {
+  if (!file) return ''
+  if (file instanceof File) {
+    return URL.createObjectURL(file)
+  }
+  const rawCandidate = file.url || file.file_url || file.path || file.value || ''
+  const str = String(rawCandidate).trim()
+  if (!str) return ''
+  if (/^(https?:\/\/|blob:|data:)/i.test(str)) {
+    return str
+  }
+  return fileUrl(str)
 }
 
 function Sidebar({ isOpen, onClose }) {
@@ -162,7 +227,7 @@ function Sidebar({ isOpen, onClose }) {
   )
 }
 
-function Header({ onOpenSidebar, user, isViewOnly }) {
+function Header({ onOpenSidebar, user, isViewOnly, isFormOpen }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
 
@@ -204,9 +269,16 @@ function Header({ onOpenSidebar, user, isViewOnly }) {
           <Menu size={24} />
         </button>
         <div>
-          <h1 className="text-xl font-bold leading-tight text-gray-950 lg:text-[28px]">
-            {isViewOnly ? 'Detail Pengajuan Yudisium' : 'Pengajuan Yudisium'}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl font-bold leading-tight text-gray-950 lg:text-[28px]">
+              {isViewOnly ? 'Detail Pengajuan Yudisium' : 'Pengajuan Yudisium'}
+            </h1>
+            {isFormOpen && (
+              <span className="rounded-full bg-[#e6effd] px-3 py-1 text-xs font-semibold text-[#173b6d]">
+                Formulir Terbuka
+              </span>
+            )}
+          </div>
           <p className="mt-0.5 hidden text-xs text-gray-500 sm:block lg:text-sm">
             Sistem Informasi Yudisium Terpadu DTEDI SV UGM
           </p>
@@ -319,6 +391,13 @@ function DocumentCard({
   onErrorChange,
 }) {
   const badges = resolveDocumentBadges(document)
+  const rawDescription =
+    document.description ?? document.field_desc ?? document.desc ?? document.keterangan ?? ''
+  const hasDescription =
+    typeof rawDescription === 'string' && rawDescription.trim().length > 0
+  const maxFileLabel = document.maxFileSize || '5 MB'
+  const previewUrl = resolveDocumentPreviewUrl(file)
+  const [openingPreview, setOpeningPreview] = useState(false)
 
   const validateFile = (selectedFile) => {
     if (!selectedFile) return
@@ -348,26 +427,43 @@ function DocumentCard({
     onFileChange(document.id, selectedFile)
   }
 
+  const handlePreview = async () => {
+    if (file instanceof File) {
+      if (!previewUrl) return
+      window.open(previewUrl, '_blank', 'noopener,noreferrer')
+      setTimeout(() => URL.revokeObjectURL(previewUrl), 10000)
+      return
+    }
+    setOpeningPreview(true)
+    try {
+      await openProtectedDocument(file?.fieldValueId, previewUrl)
+    } catch {
+      onErrorChange(document.id, 'Gagal membuka berkas dokumen.')
+    } finally {
+      setOpeningPreview(false)
+    }
+  }
+
   if (disabled) {
     return (
-      <div className="flex min-h-[322px] flex-col rounded-2xl border border-[#dbe1ef] bg-[#f0f3fc] p-5">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dce6fb] text-sm font-semibold text-[#8a6b00]">
-            {String(document.no ?? document.id).padStart(2, '0')}
+      <div className="flex h-full flex-col justify-between gap-3.5 rounded-2xl border border-[#dbe1ef] bg-[#f0f3fc] p-4 sm:p-5">
+        <div className="flex flex-1 flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dce6fb] text-sm font-semibold text-[#8a6b00]">
+              {String(document.no ?? document.id).padStart(2, '0')}
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
+              <span className="mt-1 inline-block rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
+                Khusus mahasiswa Alih Program
+              </span>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
-            <span className="mt-1 inline-block rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
-              Khusus mahasiswa Alih Program
-            </span>
-          </div>
+
+          {hasDescription && renderDescription(rawDescription)}
         </div>
 
-        <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-600">
-          {renderDescription(document.description)}
-        </p>
-
-        <div className="mt-auto flex items-center gap-2 rounded-lg border border-dashed border-[#cfd7e6] bg-white/50 px-3 py-2.5 text-xs text-[#66738a]">
+        <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#cfd7e6] bg-white/50 px-3 py-2.5 text-xs text-[#66738a]">
           <MinusCircle size={19} className="shrink-0 text-[#9aa8bd]" />
           <div>
             <p>Tidak Berlaku (Mahasiswa Jalur Reguler)</p>
@@ -380,46 +476,48 @@ function DocumentCard({
 
   return (
     <div
-      className={`flex min-h-[322px] flex-col rounded-2xl border p-5 ${
+      className={`flex h-full flex-col justify-between gap-3.5 rounded-2xl border p-4 sm:p-5 ${
         error && !readOnly ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
       }`}
     >
-      <div className="flex items-start gap-3">
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
-            error && !readOnly ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
-          }`}
-        >
-          {String(document.no ?? document.id).padStart(2, '0')}
+      <div className="flex flex-1 flex-col gap-3">
+        <div className="flex items-start gap-3">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
+              error && !readOnly ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
+            }`}
+          >
+            {String(document.no ?? document.id).padStart(2, '0')}
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
+            {badges.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {badges.map((badgeText) => (
+                  <span
+                    key={badgeText}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getBadgeStyleClass(
+                      badgeText
+                    )}`}
+                  >
+                    {badgeText}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="min-w-0">
-          <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
-          {badges.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {badges.map((badgeText) => (
-                <span
-                  key={badgeText}
-                  className="rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]"
-                >
-                  {badgeText}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+        {hasDescription && renderDescription(rawDescription)}
       </div>
 
-      <div className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-600">
-        {renderDescription(document.description)}
-      </div>
-
-      <div className="mt-auto pt-4">
+      <div>
         {file ? (
           <>
             <div className="mb-2 rounded-lg border border-[#cfd7e6] bg-white px-3 py-2">
               <div className="flex items-center gap-2">
-                <FileUp size={19} className="shrink-0 text-[#38a169]" />
+                <CheckCircle2 size={18} className="shrink-0 text-[#16A34A]" />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-gray-800">{file.name}</p>
                   <p className="text-[10px] text-gray-500">
@@ -450,13 +548,15 @@ function DocumentCard({
 
               <button
                 type="button"
-                onClick={() => {
-                  const targetUrl = file.existing ? file.url : URL.createObjectURL(file)
-                  window.open(targetUrl, '_blank', 'noopener,noreferrer')
-                }}
-                className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50"
+                onClick={handlePreview}
+                disabled={(!previewUrl && !file?.fieldValueId) || openingPreview}
+                className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Eye size={14} className="shrink-0" />
+                {openingPreview ? (
+                  <Loader2 size={14} className="shrink-0 animate-spin" />
+                ) : (
+                  <Eye size={14} className="shrink-0" />
+                )}
                 Lihat
               </button>
             </div>
@@ -481,7 +581,9 @@ function DocumentCard({
             >
               <FileUp size={15} className="shrink-0" />
               <span>Pilih Berkas {document.type}</span>
-              <span className="ml-auto pr-3 font-normal text-gray-400">Maks 5MB</span>
+              <span className="ml-auto pr-3 font-normal text-gray-400">
+                Maks {maxFileLabel.replace(/\s+/g, '')}
+              </span>
               <input
                 type="file"
                 className="hidden"
@@ -609,26 +711,49 @@ export default function FormEditPengajuanPage() {
     submit,
   } = useYudisiumForm('edit')
 
-  const isReadOnly = isViewOnly || Boolean(editBlocked)
-  const isRevisionFlow = pengajuan?.status === 'student_revision_requested'
+  const { mode: trackingMode } = trackingState(pengajuan, user)
+  const rawStatus = String(pengajuan?.status || pengajuan?.raw?.status || '').toLowerCase()
+
+  const isRevisionFlow =
+    trackingMode === 'ditolak' ||
+    rawStatus.includes('revision') ||
+    rawStatus.includes('revisi') ||
+    rawStatus.includes('kembalikan') ||
+    rawStatus.includes('returned')
+
+  const isActuallyBlocked = Boolean(editBlocked) && !isRevisionFlow
+  const isReadOnly = isViewOnly || isActuallyBlocked
+  const revisionNote =
+    pengajuan?.catatanRevisi ||
+    pengajuan?.catatan ||
+    pengajuan?.raw?.catatan_revisi ||
+    pengajuan?.raw?.catatan ||
+    ''
+
   const extraIdentityFields = textFields.filter((field) => !isDuplicateIdentityField(field))
+
+  const handleSubmitForm = async () => {
+    await submit()
+  }
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <Header onOpenSidebar={() => setSidebarOpen(true)} user={user} isViewOnly={isViewOnly} />
+      <Header
+        onOpenSidebar={() => setSidebarOpen(true)}
+        user={user}
+        isViewOnly={isViewOnly}
+        isFormOpen={!isReadOnly}
+      />
 
       <main className="ml-0 pt-[88px] lg:ml-[272px]">
         <div className="mx-auto max-w-[1090px] space-y-6 px-4 py-6 sm:px-7 sm:py-8">
-          {/* SECTION HEADER FORMULIR & BANNER STATUS */}
           <section className="space-y-4">
             <div className="rounded-2xl bg-white p-5 shadow-sm sm:p-8">
               <h2 className="text-2xl font-bold text-gray-950 sm:text-3xl">
                 {isViewOnly
                   ? 'Detail Berkas & Data Pengajuan Yudisium'
-                  : isRevisionFlow
-                    ? 'Perbaikan Pengajuan Yudisium'
-                    : 'Formulir Pengajuan Yudisium'}
+                  : 'Formulir Pengajuan Yudisium'}
               </h2>
               <p className="mt-2 text-xs text-gray-500 sm:text-sm">
                 {isViewOnly
@@ -659,20 +784,22 @@ export default function FormEditPengajuanPage() {
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-gray-900 sm:text-base">
-                    {editBlocked
+                    {isActuallyBlocked
                       ? 'Pengajuan Sudah Diproses dan Tidak Dapat Diubah'
                       : isRevisionFlow
-                        ? 'Perbaikan Pengajuan Yudisium Anda'
+                        ? 'Pengajuan Yudisium Anda Dikembalikan oleh Staf Akademik'
                         : 'Perbarui Pengajuan Yudisium Anda'}
                   </h4>
                   <div className="mt-1 text-xs leading-relaxed text-gray-700 sm:text-sm">
                     <p className="font-normal text-gray-600">
-                      {editBlocked
+                      {isActuallyBlocked
                         ? 'Staf akademik sudah mulai memproses pengajuan Anda, sehingga data dan berkas tidak bisa diubah lagi.'
-                        : 'Perubahan hanya dapat disimpan selama staf akademik belum mulai memproses pengajuan Anda atau saat diminta melakukan revisi.'}
+                        : isRevisionFlow
+                          ? 'Terdapat hal yang perlu diperbaiki pada pengajuan yudisium Anda:'
+                          : 'Perubahan hanya dapat disimpan selama staf akademik belum mulai memproses pengajuan Anda atau saat diminta melakukan revisi.'}
                     </p>
-                    {pengajuan?.catatan && (
-                      <p className="mt-0.5 font-normal text-gray-600">{pengajuan.catatan}</p>
+                    {revisionNote && (
+                      <p className="mt-1 font-medium text-gray-800">{revisionNote}</p>
                     )}
                   </div>
                 </div>
@@ -693,7 +820,6 @@ export default function FormEditPengajuanPage() {
             </div>
           )}
 
-          {/* SECTION KETENTUAN, ALUR & HARDCOPY */}
           <section className="space-y-6 rounded-2xl bg-white p-5 shadow-sm sm:p-8">
             <div className="flex items-start gap-4 border-b border-[#dce3ee] pb-5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00] sm:h-11 sm:w-11">
@@ -807,7 +933,6 @@ export default function FormEditPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION IDENTITAS DIRI */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
               <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
@@ -938,7 +1063,6 @@ export default function FormEditPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION DOKUMEN PERSYARATAN */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
               <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
@@ -946,7 +1070,7 @@ export default function FormEditPengajuanPage() {
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 items-stretch gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
               {loading && (
                 <p className="col-span-full flex items-center gap-2 text-sm text-gray-500">
                   <Loader2 size={16} className="animate-spin" /> Memuat dokumen persyaratan...
@@ -972,7 +1096,6 @@ export default function FormEditPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION PAKTA INTEGRITAS */}
           <section className="rounded-2xl bg-white p-5 shadow-sm sm:p-7">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00]">
@@ -1022,7 +1145,6 @@ export default function FormEditPengajuanPage() {
             </div>
           )}
 
-          {/* SECTION FOOTER SUBMIT / KEMBALI */}
           <section className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 py-5 sm:flex-row sm:px-7">
             {isViewOnly ? (
               <>
@@ -1037,14 +1159,14 @@ export default function FormEditPengajuanPage() {
 
                 <button
                   type="button"
-                  onClick={() => navigate('/pengajuan-yudisium/tracking')}
+                  onClick={() => navigate('/pelacakan-yudisium')}
                   className="shadow-sm flex h-12 w-full min-w-[220px] cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-[#142f57] px-7 text-sm font-semibold text-white transition hover:bg-[#102647] sm:w-auto"
                 >
                   <ArrowLeft size={17} className="shrink-0" />
                   <span>Kembali ke Pelacakan</span>
                 </button>
               </>
-            ) : editBlocked ? (
+            ) : isActuallyBlocked ? (
               <>
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e2e8f0] text-[#475569]">
@@ -1057,7 +1179,7 @@ export default function FormEditPengajuanPage() {
 
                 <button
                   type="button"
-                  onClick={() => navigate('/pengajuan-yudisium/tracking')}
+                  onClick={() => navigate('/pelacakan-yudisium')}
                   className="shadow-sm flex h-12 w-full min-w-[220px] cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-[#142f57] px-7 text-sm font-semibold text-white transition hover:bg-[#102647] sm:w-auto"
                 >
                   <ArrowLeft size={17} className="shrink-0" />
@@ -1083,7 +1205,7 @@ export default function FormEditPengajuanPage() {
                     }`}
                   >
                     {footerState === 'error'
-                      ? 'Lengkapi semua field dan dokumen yang ditandatai merah sebelum mengirimkan permohonan yudisium.'
+                      ? 'Lengkapi semua field dan dokumen yang ditandai merah sebelum mengirimkan permohonan yudisium.'
                       : 'Pastikan Anda telah memeriksa kesesuaian berkas sebelum mengirimkan permohonan yudisium.'}
                   </p>
                 </div>
@@ -1091,7 +1213,7 @@ export default function FormEditPengajuanPage() {
                 <button
                   type="button"
                   disabled={!canSubmit || submitting}
-                  onClick={submit}
+                  onClick={handleSubmitForm}
                   className={`flex h-12 w-full min-w-[260px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold transition sm:w-auto ${
                     canSubmit && !submitting
                       ? 'shadow-sm cursor-pointer bg-[#142f57] text-white hover:bg-[#102647]'
@@ -1100,7 +1222,7 @@ export default function FormEditPengajuanPage() {
                 >
                   <span>
                     {submitting
-                      ? 'Menyimpan perubahan...'
+                      ? 'Mengirimkan perbaikan...'
                       : isRevisionFlow
                         ? 'Kirim Perbaikan Yudisium'
                         : 'Simpan Perubahan Yudisium'}

@@ -30,6 +30,11 @@ import {
   Loader2,
   ClipboardList,
   ClipboardCheck,
+  ArrowLeft,
+  Camera,
+  Languages,
+  FileCheck2,
+  ScrollText,
 } from 'lucide-react'
 
 import { clearUser, logout } from '../../services/auth'
@@ -142,6 +147,7 @@ function Header({ onOpenSidebar }) {
 
   const user = useCurrentUser()
   const [profileOpen, setProfileOpen] = useState(false)
+  const dropdownRef = useRef(null)
 
   const displayName = user?.nama || user?.name || 'Mahasiswa'
   const email = user?.email || '-'
@@ -151,6 +157,17 @@ function Header({ onOpenSidebar }) {
     user?.photo ||
     user?.foto ||
     null
+
+  useEffect(() => {
+    if (!profileOpen) return
+    const handleOutsideClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setProfileOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => document.removeEventListener('mousedown', handleOutsideClick)
+  }, [profileOpen])
 
   const handleLogout = async () => {
     try {
@@ -188,7 +205,7 @@ function Header({ onOpenSidebar }) {
         </div>
       </div>
 
-      <div className="relative">
+      <div className="relative" ref={dropdownRef}>
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
@@ -272,7 +289,7 @@ function Header({ onOpenSidebar }) {
   )
 }
 
-function ProgressTracker({ activeStep = 4, dates = {} }) {
+function ProgressTracker({ activeStep = 4, dates = {}, activeSublabel = 'Proses Aktif' }) {
   const steps = [
     { title: 'Pengajuan Yudisium', desc: 'Unggah berkas persyaratan', date: dates[1] },
     { title: 'Verifikasi Pengajuan Yudisium', desc: 'Staf akademik memeriksa berkas', date: dates[2] },
@@ -302,7 +319,7 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
           <div className="absolute top-[20px] left-[7.14%] right-[7.14%] h-[4px] bg-slate-200 -z-0" />
           <div
             className="absolute top-[20px] left-[7.14%] h-[4px] bg-[#173b6d] transition-all duration-500 -z-0"
-            style={{ width: `${((activeStep - 1) / 6) * 85.72}%` }}
+            style={{ width: `${Math.max(0, Math.min(1, (activeStep - 1) / 6)) * 85.72}%` }}
           />
 
           <div className="grid grid-cols-7 gap-2 relative z-10 text-center">
@@ -341,8 +358,8 @@ function ProgressTracker({ activeStep = 4, dates = {} }) {
 
                   <div className="mt-2.5 h-6 flex items-center justify-center">
                     {isActive && (
-                      <span className="rounded-full bg-[#fef08a]/70 px-3.5 py-0.5 text-[11px] font-bold text-[#78350f] border-0">
-                        Proses Aktif
+                      <span className="rounded-full bg-[#fef08a]/80 px-3 py-0.5 text-[11px] font-bold text-[#78350f]">
+                        {activeSublabel}
                       </span>
                     )}
 
@@ -380,6 +397,7 @@ function DocumentViewer({
   loading = false,
   error = '',
   docNumber = '',
+  footerNote = 'Format Dokumen Resmi Rapat Yudisium DTEDI SV UGM • Sesuai Standar Akademik Keputusan Departemen',
 }) {
   const [zoom, setZoom] = useState(100)
   const docContainerRef = useRef(null)
@@ -481,9 +499,72 @@ function DocumentViewer({
       <div className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-[11px] text-slate-500 flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-2">
           <Award size={16} className="text-emerald-600 shrink-0" />
-          <span>Format Dokumen Resmi Rapat Yudisium DTEDI SV UGM • Sesuai Standar Akademik Keputusan Departemen</span>
+          <span>{footerNote}</span>
         </div>
-        {docNumber && <p>Nomor Dokumen: {docNumber}</p>}
+        {docNumber && <p className="font-medium text-slate-600">Nomor Dokumen: {docNumber}</p>}
+      </div>
+    </div>
+  )
+}
+
+function HardcopyReminderCard() {
+  const items = [
+    {
+      num: '01',
+      title: 'Pasfoto 4×6 Latar Belakang Biru (1 Lembar)',
+      desc: 'Kemeja putih dan jas/blazer hitam resmi (bukan jas almamater), latar belakang biru tua, cetak foto studio berkualitas tajam (bukan foto ponsel atau hasil scan).',
+      Icon: Camera,
+    },
+    {
+      num: '02',
+      title: 'Sertifikat Kemampuan Bahasa Inggris',
+      desc: 'Sertifikat asli atau legalisir. Wajib melampirkan sertifikat pendamping resmi apabila skor belum memenuhi batas standar minimal yudisium.',
+      Icon: Languages,
+    },
+    {
+      num: '03',
+      title: 'Formulir Checklist Judul TA / Proyek Akhir',
+      desc: 'Lembar cetak checklist judul TA/Proyek Akhir yang telah disetujui dan ditandatangani asli oleh Dosen Pembimbing TA.',
+      Icon: FileCheck2,
+    },
+    {
+      num: '04',
+      title: 'Lembar Pengesahan Asli TA / Proyek Akhir',
+      desc: 'Lembar pengesahan asli (1 eksemplar) bertandatangan basah dan berstempel lengkap dari tim dosen penguji, dosen pembimbing, serta Ketua Departemen.',
+      Icon: ScrollText,
+    },
+  ]
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="flex items-start gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-200/70">
+          <Info size={18} />
+        </div>
+        <div>
+          <h4 className="text-sm sm:text-base font-bold text-slate-950">
+            Pengingat Pengumpulan Berkas Hardcopy
+          </h4>
+          <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
+            Mahasiswa wajib menyerahkan 4 berkas fisik cetak secara langsung ke Bagian Akademik. Abaikan jika Anda sudah menyerahkan berkas.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+        {items.map(({ num, title, desc, Icon }) => (
+          <div
+            key={num}
+            className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-4 space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold tracking-wider text-[#142f57]">{num}</span>
+              <Icon size={16} className="text-slate-400" />
+            </div>
+            <h5 className="text-xs sm:text-sm font-bold text-slate-900">{title}</h5>
+            <p className="text-[11px] sm:text-xs text-slate-600 leading-relaxed">{desc}</p>
+          </div>
+        ))}
       </div>
     </div>
   )
@@ -522,36 +603,104 @@ export default function BeritaAcaraPage() {
 
   const identNama = user?.nama || user?.name || ''
   const identNim = cleanNim(user?.nomor_induk || user?.nim)
-  const identProdi = user?.prodiNama || user?.program_studi?.nama || ''
-  const beritaAcaraId = pengajuan?.beritaAcaraId
+  const identProdi =
+    user?.prodiNama ||
+    user?.prodi_nama ||
+    user?.program_studi?.nama_prodi ||
+    user?.program_studi?.nama ||
+    pengajuan?.raw?.user?.program_studi?.nama_prodi ||
+    ''
+  const beritaAcaraId =
+    pengajuan?.beritaAcaraId ||
+    pengajuan?.berita_acara_id ||
+    pengajuan?.berita_acara?.id ||
+    ''
+  const docNumber =
+    pengajuan?.nomorDokumen ||
+    pengajuan?.nomor_dokumen ||
+    pengajuan?.berita_acara?.nomor_dokumen ||
+    ''
+
+  const dataBeritaAcara =
+    pengajuan?.dataBeritaAcara ||
+    pengajuan?.raw?.data_berita_acara ||
+    null
 
   const needsDoc = viewState === '2' || viewState === '3' || viewState === '5'
-  const docKey = viewState === '5' ? `ba-${beritaAcaraId}` : 'rekap'
+  const docKey =
+    viewState === '5'
+      ? `ba-${beritaAcaraId || 'final'}`
+      : `rekap-${pengajuan?.id || 'default'}`
   const docLoading = needsDoc && viewerDoc.key !== docKey
 
   useEffect(() => {
     if (!needsDoc) return undefined
     let cancelled = false
 
-    const request =
-      docKey.startsWith('ba-')
-        ? beritaAcaraId
-          ? previewBeritaAcara(beritaAcaraId).then((d) => d?.html || '')
-          : Promise.reject(new Error('ID Berita Acara belum tersedia dari server.'))
-        : getRekap().then((r) => buildRekapHtml(r, { nama: identNama, nim: identNim, prodi: identProdi }))
+    const identity = {
+      nama: identNama,
+      nim: identNim,
+      prodi: identProdi,
+    }
 
-    request
+    const extractHtmlFromPayload = (payload) => {
+      if (!payload) return ''
+      if (typeof payload === 'string') return payload
+      if (typeof payload?.html === 'string' && payload.html.trim()) return payload.html
+      if (typeof payload?.preview_html === 'string' && payload.preview_html.trim()) return payload.preview_html
+      if (typeof payload?.data?.html === 'string' && payload.data.html.trim()) return payload.data.html
+      return buildRekapHtml(payload, identity)
+    }
+
+    const loadDocHtml = async () => {
+      if (docKey.startsWith('ba-')) {
+        if (!beritaAcaraId) {
+          throw new Error('ID Berita Acara belum tersedia dari server.')
+        }
+        const d = await previewBeritaAcara(beritaAcaraId)
+        return d?.html || ''
+      }
+
+      try {
+        const r = await getRekap()
+        const htmlFromApi = extractHtmlFromPayload(r)
+        if (htmlFromApi) return htmlFromApi
+      } catch (err) {
+        if (dataBeritaAcara) {
+          return buildRekapHtml({ penilaian: dataBeritaAcara }, identity)
+        }
+        throw err
+      }
+
+      return dataBeritaAcara
+        ? buildRekapHtml({ penilaian: dataBeritaAcara }, identity)
+        : ''
+    }
+
+    loadDocHtml()
       .then((html) => {
-        if (!cancelled) setViewerDoc({ key: docKey, html, error: html ? '' : 'Dokumen kosong.' })
+        if (!cancelled) {
+          setViewerDoc({
+            key: docKey,
+            html,
+            error: html ? '' : 'Dokumen kosong.',
+          })
+        }
       })
       .catch((err) => {
-        if (!cancelled) setViewerDoc({ key: docKey, html: '', error: errorMessage(err, 'Gagal memuat dokumen') })
+        if (!cancelled) {
+          setViewerDoc({
+            key: docKey,
+            html: '',
+            error: errorMessage(err, 'Gagal memuat dokumen'),
+          })
+        }
       })
 
     return () => {
       cancelled = true
     }
-  }, [needsDoc, docKey, beritaAcaraId, identNama, identNim, identProdi])
+  }, [needsDoc, docKey, beritaAcaraId, identNama, identNim, identProdi, dataBeritaAcara])
 
   const handleConfirmBenar = async () => {
     setSubmitting(true)
@@ -579,7 +728,11 @@ export default function BeritaAcaraPage() {
     setSubmitErr('')
     setSubmitting(true)
     try {
-      await konfirmasiData({ konfirmasi: 'salah', catatan: revisionNote.trim() })
+      await konfirmasiData({
+        konfirmasi: 'salah',
+        catatan: revisionNote.trim(),
+        pernyataan: agreeTerms,
+      })
       setShowRevisionForm(false)
       setRevisionNote('')
       setAgreeTerms(false)
@@ -898,17 +1051,27 @@ export default function BeritaAcaraPage() {
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eab308] text-[#713f12]">
                   <PenTool size={20} />
                 </div>
-                <div>
-                  <h4 className="text-sm sm:text-base font-bold text-slate-950">
-                    Periksa Ketelitian Data Draft Berita Acara Kelulusan
-                  </h4>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm sm:text-base font-bold text-slate-950">
+                      Periksa Ketelitian Data Draft Berita Acara Kelulusan
+                    </h4>
+                    <span className="rounded-md bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200 shadow-2xs">
+                      Menunggu Konfirmasi
+                    </span>
+                  </div>
                   <p className="mt-1 text-xs sm:text-sm text-slate-900 leading-relaxed">
-                    Staf Administrasi Akademik DTEDI telah selesai menyusun draft Berita Acara Kelulusan kolektif mahasiswa. Silakan periksa dengan teliti seluruh rincian biodata, ejaan nama lengkap, NIK, NIM, judul Proyek Akhir / Tugas Akhir, IPK, perolehan nilai, dan kelayakan berkas. Ketelitian data ini mutlak diperlukan sebelum dokumen diteruskan ke Ketua Program Studi (Kaprodi).
+                    Draft Berita Acara Kelulusan telah disiapkan oleh Staf Administrasi Akademik DTEDI. Periksa dengan teliti seluruh rincian data Anda — biodata, ejaan nama, NIM, judul Proyek Akhir / Tugas Akhir, IPK, nilai, dan kelengkapan berkas — pada baris yang disorot. Konfirmasi atau ajukan revisi sebelum dokumen diteruskan ke Kaprodi.
                   </p>
                 </div>
               </div>
 
-              <DocumentViewer html={viewerDoc.html} loading={docLoading} error={viewerDoc.error} />
+              <DocumentViewer
+                html={viewerDoc.html}
+                loading={docLoading}
+                error={viewerDoc.error}
+                docNumber={docNumber}
+              />
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs space-y-5">
                 <div className="flex items-start gap-3">
@@ -916,9 +1079,9 @@ export default function BeritaAcaraPage() {
                     <ShieldCheck size={20} />
                   </div>
                   <div>
-                    <h3 className="font-bold text-gray-950 text-base">Pernyataan Persetujuan Isi Berita Acara Kelulusan</h3>
+                    <h3 className="font-bold text-gray-950 text-base">Pernyataan Konfirmasi Kebenaran Data Berita Acara Kelulusan</h3>
                     <p className="mt-1 text-xs sm:text-sm text-gray-600 leading-relaxed">
-                      Data di atas merupakan rekapitulasi draft Berita Acara Kelulusan dari Staf Administrasi Akademik DTEDI SV UGM. Dengan menekan tombol Data Benar &amp; Konfirmasi, Anda menyatakan bahwa data pribadi, nilai akademik, judul tugas akhir, dan syarat kelulusan Anda pada baris yang disorot telah sesuai dan siap diajukan ke Kaprodi untuk pengesahan yudisium resmi.
+                      Data di atas adalah rekapitulasi draft Berita Acara Kelulusan dari Staf Administrasi Akademik DTEDI SV UGM. Periksa baris yang disorot (data Anda) secara teliti. Pilih Ada Data Salah — Ajukan Revisi jika terdapat ketidaksesuaian, atau pilih Data Benar &amp; Konfirmasi jika seluruh data Anda telah sesuai dan siap diteruskan ke Kaprodi untuk pengesahan yudisium resmi.
                     </p>
                   </div>
                 </div>
@@ -932,23 +1095,24 @@ export default function BeritaAcaraPage() {
                 <div className="flex flex-col sm:flex-row items-center justify-end gap-3 pt-2">
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => {
                       setSubmitErr('')
                       setShowRevisionForm(true)
                     }}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border-2 border-red-700 bg-white px-6 py-3 text-xs sm:text-sm font-semibold text-red-700 hover:bg-red-50 transition"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border-2 border-red-700 bg-white px-6 py-3 text-xs sm:text-sm font-semibold text-red-700 hover:bg-red-50 transition disabled:opacity-60"
                   >
                     <AlertCircle size={17} className="text-red-700 shrink-0" />
-                    <span>Data Salah / Catatan Revisi</span>
+                    <span>Ada Data Salah — Ajukan Revisi</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleConfirmBenar}
                     disabled={submitting}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs disabled:opacity-60"
                   >
-                    <CheckCircle2 size={17} />
+                    {submitting ? <Loader2 size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
                     <span>Data Benar &amp; Konfirmasi</span>
                   </button>
                 </div>
@@ -959,21 +1123,26 @@ export default function BeritaAcaraPage() {
           {/* TAMPILAN 3: FORM REVISI TERBUKA */}
           {viewState === '3' && (
             <div className="space-y-6">
-              <div className="flex items-start gap-4 rounded-2xl border border-[#cce1f8] bg-[#ebf3fc] p-5 shadow-xs">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eab308] text-[#713f12]">
-                  <PenTool size={20} />
+              <div className="flex items-start gap-4 rounded-2xl border border-red-200 bg-red-50/70 p-5 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-700">
+                  <AlertCircle size={20} />
                 </div>
                 <div>
-                  <h4 className="text-sm sm:text-base font-bold text-slate-950">
-                    Periksa Ketelitian Data Draft Berita Acara Kelulusan
+                  <h4 className="text-sm sm:text-base font-bold text-red-950">
+                    Isi Formulir Catatan Kesalahan Data
                   </h4>
-                  <p className="mt-1 text-xs sm:text-sm text-slate-900 leading-relaxed">
-                    Staf Administrasi Akademik DTEDI telah selesai menyusun draft Berita Acara Kelulusan kolektif mahasiswa. Silakan periksa dengan teliti seluruh rincian biodata, ejaan nama lengkap, NIK, NIM, judul Proyek Akhir / Tugas Akhir, IPK, perolehan nilai, dan kelayakan berkas. Ketelitian data ini mutlak diperlukan sebelum dokumen diteruskan ke Ketua Program Studi (Kaprodi).
+                  <p className="mt-1 text-xs sm:text-sm text-red-900/90 leading-relaxed">
+                    Anda memilih untuk mengajukan revisi atas data pada draft Berita Acara Kelulusan. Tuliskan secara jelas dan spesifik bagian data yang keliru beserta koreksinya pada formulir di bawah, lalu kirimkan ke Staf Administrasi Akademik DTEDI untuk ditindaklanjuti.
                   </p>
                 </div>
               </div>
 
-              <DocumentViewer html={viewerDoc.html} loading={docLoading} error={viewerDoc.error} />
+              <DocumentViewer
+                html={viewerDoc.html}
+                loading={docLoading}
+                error={viewerDoc.error}
+                docNumber={docNumber}
+              />
 
               <form onSubmit={handleSendRevision} className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
                 <div className="bg-[#ebf3fc] border-b border-[#cce1f8] p-5 sm:p-6">
@@ -987,9 +1156,14 @@ export default function BeritaAcaraPage() {
 
                 <div className="p-5 sm:p-7 space-y-5">
                   <div className="space-y-3">
-                    <label className="block text-xs sm:text-sm font-bold text-slate-900">
-                      Rincian Kesalahan Data &amp; Catatan Revisi Mahasiswa <span className="text-red-600">*</span>
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs sm:text-sm font-bold text-slate-900">
+                        Rincian Kesalahan Data &amp; Catatan Revisi Mahasiswa <span className="text-red-600">*</span>
+                      </label>
+                      <span className="text-xs font-medium text-slate-500 shrink-0">
+                        {revisionNote.length} karakter
+                      </span>
+                    </div>
 
                     <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-[#eff6ff] p-4 text-xs text-slate-800">
                       <Info size={17} className="text-blue-600 shrink-0 mt-0.5" />
@@ -1025,13 +1199,26 @@ export default function BeritaAcaraPage() {
                     </p>
                   )}
 
-                  <div className="flex justify-end pt-2">
+                  <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setSubmitErr('')
+                        setShowRevisionForm(false)
+                      }}
+                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      <ArrowLeft size={16} />
+                      <span>Kembali ke Draft BA</span>
+                    </button>
+
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="flex items-center gap-2 rounded-xl bg-red-700 px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-red-800 transition shadow-xs"
+                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-red-700 px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-red-800 transition shadow-xs disabled:opacity-60"
                     >
-                      <SendHorizontal size={17} />
+                      {submitting ? <Loader2 size={17} className="animate-spin" /> : <SendHorizontal size={17} />}
                       <span>Kirim Catatan Revisi ke Staf Akademik</span>
                     </button>
                   </div>
@@ -1077,21 +1264,31 @@ export default function BeritaAcaraPage() {
           {/* TAMPILAN 4B: REVISI TERKIRIM */}
           {viewState === '4B' && (
             <div className="space-y-6">
-              <div className="rounded-2xl border border-slate-200 bg-gradient-to-r from-white via-white to-amber-50/80 p-6 shadow-xs flex flex-col sm:flex-row items-start justify-between gap-4">
+              <div className="rounded-2xl border border-red-200/90 border-l-[5px] border-l-red-500 bg-gradient-to-r from-white via-white to-amber-50/70 p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
                 <div className="flex gap-4 items-start w-full">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-[#78350f]">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-red-600 border border-red-100">
                     <Mail size={22} />
                   </div>
                   <div className="w-full min-w-0">
-                    <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-0.5 text-[10px] font-bold text-slate-900 uppercase">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#855b14]" />
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-red-100/90 px-3 py-0.5 text-[10px] font-bold text-red-800 uppercase">
+                      <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
                       <span>MENUNGGU TINJAUAN STAF AKADEMIK</span>
                     </div>
                     <h3 className="mt-2 text-lg font-bold text-[#142f57]">Catatan Revisi Draft Berita Acara Berhasil Dikirim</h3>
                     <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed w-full">
-                      Laporan perbaikan data kelulusan Anda telah berhasil diteruskan ke antrean meja Verifikator Staf Akademik DTEDI SV UGM. Staf akademik akan memeriksa sanggahan Anda dan memperbarui draf Berita Acara sebelum diajukan ke Ketua Program Studi.
+                      Catatan revisi data kelulusan Anda telah diteruskan ke antrean meja Staf Administrasi Akademik DTEDI SV UGM. Staf akan meninjau sanggahan Anda dan memperbarui draft Berita Acara. Anda akan dinotifikasi bila draft telah diperbarui dan siap dikonfirmasi ulang.
                     </p>
                   </div>
+                </div>
+
+                <div className="w-full md:w-auto shrink-0 rounded-xl border border-amber-200/80 bg-white/90 px-4 py-2.5 text-left md:text-right">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    <span>Proses sedang berjalan</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 whitespace-nowrap">
+                    Pantau status di tracker di bawah
+                  </p>
                 </div>
               </div>
 
@@ -1104,9 +1301,13 @@ export default function BeritaAcaraPage() {
             <div className="space-y-6">
               <div className="rounded-2xl bg-[#142f57] p-6 text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
                 <div>
-                  <h3 className="text-xl sm:text-2xl font-bold">Berita Acara Kelulusan Telah Terbit &amp; Sah</h3>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[10px] font-bold tracking-wider uppercase text-blue-100">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    <span>BERITA ACARA RESMI TELAH TERBIT</span>
+                  </span>
+                  <h3 className="mt-2.5 text-xl sm:text-2xl font-bold">Berita Acara Kelulusan Telah Terbit &amp; Sah</h3>
                   <p className="mt-1.5 text-xs sm:text-sm text-blue-100 max-w-xl leading-relaxed">
-                    Seluruh tahapan verifikasi data, validasi Ketua Program Studi, dan pengesahan rapat pleno Departemen Teknik Elektro dan Informatika telah selesai.
+                    Seluruh tahapan verifikasi data, validasi Ketua Program Studi, dan pengesahan Departemen Teknik Elektro dan Informatika telah selesai. Berita Acara Anda kini sah secara akademik.
                   </p>
                 </div>
 
@@ -1134,11 +1335,15 @@ export default function BeritaAcaraPage() {
                 </div>
               </div>
 
+              <HardcopyReminderCard />
+
               <DocumentViewer
-                title="Dokumen Resmi Berita Acara Rapat Yudisium"
+                title="Pratinjau Dokumen Berita Acara Rapat Yudisium"
                 html={viewerDoc.html}
                 loading={docLoading}
                 error={viewerDoc.error}
+                docNumber={docNumber}
+                footerNote="Format Dokumen Resmi Rapat Yudisium DTEDI SV UGM • Sesuai Standar Akademik Keputusan Departemen"
               />
             </div>
           )}

@@ -80,6 +80,7 @@ export function normalizeUser(u = {}) {
     nama: u.nama ?? u.name ?? '-',
     email: u.email ?? '',
     nim: u.nomor_induk ?? '',
+    is_active: u.is_active === undefined ? true : Boolean(u.is_active),
     roleId: u.role_id ?? role?.id ?? roleIds[0] ?? null,
     roleName,
     roles: rawRoles,

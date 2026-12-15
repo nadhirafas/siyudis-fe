@@ -687,7 +687,6 @@ export default function ManajemenRole() {
     try {
       await updateUser(selectedUserModal.id, {
         nama: editForm.nama.trim(),
-        role_id: finalIds[0],
         role_ids: finalIds,
         program_studi_id: editForm.program_studi_id ? Number(editForm.program_studi_id) : null
       })
@@ -712,7 +711,7 @@ export default function ManajemenRole() {
     }
   }
 
-  // TODO: endpoint belum ada — API pengguna (PUT /admin/users/{id}) hanya menerima nama, role_id, role_ids, program_studi_id.
+  // TODO: endpoint belum ada — API pengguna (PUT /admin/users/{id}) hanya menerima nama, role_ids, program_studi_id.
   const handleToggleActive = () => {
     setConfirmDeactivate(false)
     flash('error', 'Nonaktifkan/aktifkan akun belum didukung oleh API backend. Status akun tidak diubah.')
@@ -729,7 +728,6 @@ export default function ManajemenRole() {
       await createUser({
         nama: createUserForm.nama.trim(),
         email: createUserForm.email.trim(),
-        role_id: Number(createUserForm.role_id),
         role_ids: [Number(createUserForm.role_id)],
         program_studi_id: createUserForm.program_studi_id ? Number(createUserForm.program_studi_id) : null
       })
@@ -977,7 +975,9 @@ export default function ManajemenRole() {
                   )}
                   {pagedUsers.map((u) => {
                     const uKeys = getRoleKeysForUser(u, roles)
-                    const displayKeys = uKeys.length ? uKeys : [roleKey(u.roleName)].filter(Boolean)
+                    const rawKeys = uKeys.length ? uKeys : [roleKey(u.roleName)].filter(Boolean)
+                    const nonMhsKeys = rawKeys.filter((k) => k !== 'mahasiswa')
+                    const displayKeys = nonMhsKeys.length > 0 ? nonMhsKeys : rawKeys
                     const isActive = u.is_active !== false
 
                     return (

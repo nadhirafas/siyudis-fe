@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment } from 'react'
+import { useState, useEffect, useRef, Fragment } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -32,7 +32,6 @@ import { getMyPengajuan } from '../../services/mahasiswaApi'
 import {
   formatBytes,
   getSuspensionInfo,
-  isDuplicateIdentityField,
   isFileType,
   isSelectLikeField,
   isWhatsappField,
@@ -42,6 +41,12 @@ import {
 } from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
+
+function parseMaxFileBytes(maxFileSize) {
+  const match = String(maxFileSize || '5 MB').match(/(\d+(?:\.\d+)?)/)
+  const mb = match ? parseFloat(match[1]) : 5
+  return (Number.isFinite(mb) && mb > 0 ? mb : 5) * 1024 * 1024
+}
 
 function renderDescription(description) {
   if (typeof description !== 'string') return description
@@ -69,6 +74,15 @@ function linkifyText(text) {
       </Fragment>
     )
   })
+}
+
+function getBadgeStyleClass(badgeText) {
+  const text = String(badgeText || '').trim().toLowerCase()
+  const isOptional = text.includes('opsional') || text.includes('optional')
+  if (isOptional) {
+    return 'bg-[#E2E8F0] text-[#475569]'
+  }
+  return 'bg-[#f3e6ae] text-[#8a6b00]'
 }
 
 function Sidebar({ isOpen, onClose }) {
@@ -171,6 +185,17 @@ function Sidebar({ isOpen, onClose }) {
 function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef(null)
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   const displayName = user?.nama || user?.name || 'Mahasiswa'
   const email = user?.email || '-'
@@ -226,7 +251,7 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
         </div>
       </div>
 
-      <div className="relative">
+      <div ref={profileRef} className="relative">
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
@@ -339,25 +364,37 @@ function DocumentCard({
   const existingUrl = existingFile?.url || existingFile?.file_url || existingFile?.path || null
   const canPreview = Boolean(file instanceof File || existingUrl)
 
+  const rawDescription = document.description ?? ''
+  const hasDescription =
+    typeof rawDescription === 'string' && rawDescription.trim().length > 0
+
+  const acceptString = document.accept || '.pdf,.png'
+  const displayType = document.type || 'PDF/PNG'
+  const maxFileLabel = document.maxFileSize || '5 MB'
+  const maxFileBytes = parseMaxFileBytes(maxFileLabel)
+
   const validateFile = (selectedFile) => {
     if (!selectedFile) return
 
     const extension = `.${selectedFile.name.split('.').pop().toLowerCase()}`
-    const acceptedExtensions = document.accept.split(',').map((item) => item.trim())
+    const acceptedExtensions = acceptString
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
 
-    if (!acceptedExtensions.includes(extension)) {
+    if (acceptedExtensions.length > 0 && !acceptedExtensions.includes(extension)) {
       onErrorChange(
         document.id,
-        `Format berkas tidak sesuai. Berkas harus berupa ${document.type}.`
+        `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`
       )
       onFileChange(document.id, null)
       return
     }
 
-    if (selectedFile.size > 5 * 1024 * 1024) {
+    if (selectedFile.size > maxFileBytes) {
       onErrorChange(
         document.id,
-        'Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah 5 MB.'
+        `Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah ${maxFileLabel}.`
       )
       onFileChange(document.id, null)
       return
@@ -381,24 +418,28 @@ function DocumentCard({
 
   if (disabled) {
     return (
-      <div className="flex min-h-[322px] flex-col rounded-2xl border border-[#dbe1ef] bg-[#f0f3fc] p-5">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dce6fb] text-sm font-semibold text-[#8a6b00]">
-            {String(document.no ?? document.id).padStart(2, '0')}
+      <div className="flex h-full flex-col justify-between gap-3.5 rounded-2xl border border-[#dbe1ef] bg-[#f0f3fc] p-4 sm:p-5">
+        <div className="flex flex-1 flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dce6fb] text-sm font-semibold text-[#8a6b00]">
+              {String(document.no ?? document.id).padStart(2, '0')}
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
+              <span className="mt-1 inline-block rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
+                Khusus mahasiswa Alih Program
+              </span>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
-            <span className="mt-1 inline-block rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]">
-              Khusus mahasiswa Alih Program
-            </span>
-          </div>
+
+          {hasDescription && (
+            <p className="flex-1 whitespace-pre-line text-sm leading-6 text-gray-600">
+              {renderDescription(rawDescription)}
+            </p>
+          )}
         </div>
 
-        <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-600">
-          {renderDescription(document.description)}
-        </p>
-
-        <div className="mt-auto flex items-center gap-2 rounded-lg border border-dashed border-[#cfd7e6] bg-white/50 px-3 py-2.5 text-xs text-[#66738a]">
+        <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#cfd7e6] bg-white/50 px-3 py-2.5 text-xs text-[#66738a]">
           <MinusCircle size={19} className="shrink-0 text-[#9aa8bd]" />
           <div>
             <p>Tidak Berlaku (Mahasiswa Jalur Reguler)</p>
@@ -411,41 +452,47 @@ function DocumentCard({
 
   return (
     <div
-      className={`flex min-h-[322px] flex-col rounded-2xl border p-5 ${
+      className={`flex h-full flex-col justify-between gap-3.5 rounded-2xl border p-4 sm:p-5 ${
         error ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
       }`}
     >
-      <div className="flex items-start gap-3">
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
-            error ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
-          }`}
-        >
-          {String(document.no ?? document.id).padStart(2, '0')}
+      <div className="flex flex-1 flex-col gap-3">
+        <div className="flex items-start gap-3">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
+              error ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
+            }`}
+          >
+            {String(document.no ?? document.id).padStart(2, '0')}
+          </div>
+
+          <div className="min-w-0">
+            <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
+            {badges.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {badges.map((badgeText) => (
+                  <span
+                    key={badgeText}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getBadgeStyleClass(
+                      badgeText
+                    )}`}
+                  >
+                    {badgeText}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="min-w-0">
-          <h3 className="font-semibold leading-5 text-gray-900">{document.title}</h3>
-          {badges.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {badges.map((badgeText) => (
-                <span
-                  key={badgeText}
-                  className="rounded-full bg-[#f3e6ae] px-2 py-0.5 text-[10px] font-semibold text-[#8a6b00]"
-                >
-                  {badgeText}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+        {hasDescription && (
+          <div className="flex-1 whitespace-pre-line text-sm leading-6 text-gray-600">
+            {renderDescription(rawDescription)}
+          </div>
+        )}
       </div>
 
-      <div className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-600">
-        {renderDescription(document.description)}
-      </div>
-
-      <div className="mt-auto pt-4">
+      <div>
         {isSuspended ? (
           activeFile ? (
             <>
@@ -482,7 +529,9 @@ function DocumentCard({
           <div className="flex h-10 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl border border-[#cbd5e1] bg-[#e2e8f0]/80 px-4 text-xs font-semibold text-[#94a3b8]">
             <FileUp size={15} className="shrink-0 text-[#94a3b8]" />
             <span>Pendaftaran Ditutup</span>
-            <span className="ml-auto font-normal text-[#a0aec0]">Maks 5MB</span>
+            <span className="ml-auto font-normal text-[#a0aec0]">
+              Maks {maxFileLabel.replace(/\s+/g, '')}
+            </span>
           </div>
         ) : activeFile ? (
           <>
@@ -514,7 +563,7 @@ function DocumentCard({
                 <input
                   type="file"
                   className="hidden"
-                  accept={document.accept}
+                  accept={acceptString}
                   onChange={(event) => {
                     validateFile(event.target.files?.[0])
                     event.target.value = ''
@@ -548,12 +597,14 @@ function DocumentCard({
               }`}
             >
               <FileUp size={15} className="shrink-0" />
-              <span>Pilih Berkas {document.type}</span>
-              <span className="ml-auto pr-3 font-normal text-gray-400">Maks 5MB</span>
+              <span>Pilih Berkas {displayType}</span>
+              <span className="ml-auto pr-3 font-normal text-gray-400">
+                Maks {maxFileLabel.replace(/\s+/g, '')}
+              </span>
               <input
                 type="file"
                 className="hidden"
-                accept={document.accept}
+                accept={acceptString}
                 onChange={(event) => {
                   validateFile(event.target.files?.[0])
                   event.target.value = ''
@@ -741,7 +792,6 @@ export default function FormPengajuanPage() {
   const isClosed = formClosed && !loading
   const isFormDisabled = isClosed || isSuspended
   const effectiveIntegrityChecked = isSuspended || isPostSuspensionReady ? true : integrityChecked
-  const extraIdentityFields = textFields.filter((field) => !isDuplicateIdentityField(field))
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
@@ -754,7 +804,6 @@ export default function FormPengajuanPage() {
 
       <main className="ml-0 pt-[88px] lg:ml-[272px]">
         <div className="mx-auto max-w-[1090px] space-y-6 px-4 py-6 sm:px-7 sm:py-8">
-          {/* SECTION HEADER FORMULIR & BANNER PERIODE */}
           <section className="space-y-4">
             <div className="rounded-2xl bg-white p-5 shadow-sm sm:p-8">
               <h2 className="text-2xl font-bold text-gray-950 sm:text-3xl">
@@ -824,8 +873,13 @@ export default function FormPengajuanPage() {
                     {`Periode ${event?.periode || event?.nama || ''} sedang dibuka`}
                   </h4>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    {`Pendaftaran dibuka ${formatDate(event?.tglBuka)} – ${formatDate(event?.tglTutup, true)}.${
-                      event?.tglYudisium ? ` Yudisium dilaksanakan ${formatDate(event.tglYudisium)}.` : ''
+                    {`Pendaftaran dibuka ${formatDate(event?.tglBuka)} – ${formatDate(
+                      event?.tglTutup,
+                      true
+                    )}.${
+                      event?.tglYudisium
+                        ? ` Yudisium dilaksanakan ${formatDate(event?.tglYudisium)}.`
+                        : ''
                     }`}
                   </p>
                 </div>
@@ -846,7 +900,6 @@ export default function FormPengajuanPage() {
             </div>
           )}
 
-          {/* SECTION KETENTUAN, ALUR & HARDCOPY */}
           <section className="space-y-6 rounded-2xl bg-white p-5 shadow-sm sm:p-8">
             <div className="flex items-start gap-4 border-b border-[#dce3ee] pb-5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00] sm:h-11 sm:w-11">
@@ -960,7 +1013,6 @@ export default function FormPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION IDENTITAS DIRI */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
               <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
@@ -1005,9 +1057,10 @@ export default function FormPengajuanPage() {
                 </p>
               )}
 
-              {extraIdentityFields.map((field, idx) => {
+              {textFields.map((field) => {
                 const key = `f_${field.id}`
-                const label = `${idx + 4}. ${field.name}${field.required ? '' : ' (Opsional)'}`
+                const label = field._designLabel
+                const placeholderText = field._designPlaceholder
 
                 if (isWhatsappField(field)) {
                   return (
@@ -1036,7 +1089,7 @@ export default function FormPengajuanPage() {
                           disabled={isFormDisabled}
                           onChange={(e) => setValue(field.id, e.target.value.replace(/\D/g, ''))}
                           onBlur={() => markTouched(key)}
-                          placeholder="Contoh: 81234567890"
+                          placeholder={placeholderText}
                           className="h-12 flex-1 bg-transparent px-4 text-sm text-slate-700 outline-none disabled:cursor-not-allowed"
                         />
                       </div>
@@ -1060,7 +1113,7 @@ export default function FormPengajuanPage() {
                       String(o.label ?? '').trim().toLowerCase() === normalizedCurrent
                   )
 
-                  const effectiveVal = matchedOption ? String(matchedOption.value) : String(rawVal)
+                  const effectiveVal = matchedOption ? String(matchedOption.value) : ''
                   const mergedOptions =
                     String(rawVal).trim() && !matchedOption
                       ? [{ value: String(rawVal), label: String(rawVal) }, ...selectOptions]
@@ -1080,7 +1133,7 @@ export default function FormPengajuanPage() {
                       }}
                       onBlur={() => markTouched(key)}
                       error={fieldError[key]}
-                      placeholder={`Pilih ${field.name}`}
+                      placeholder={placeholderText}
                       options={mergedOptions}
                     />
                   )
@@ -1094,7 +1147,7 @@ export default function FormPengajuanPage() {
                     disabled={isFormDisabled}
                     onChange={(e) => setValue(field.id, e.target.value)}
                     onBlur={() => markTouched(key)}
-                    placeholder={field.description || `Masukkan ${field.name}`}
+                    placeholder={placeholderText}
                     error={fieldError[key]}
                   />
                 )
@@ -1102,7 +1155,6 @@ export default function FormPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION DOKUMEN PERSYARATAN */}
           <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <div className="border-b border-gray-200 bg-[#f7f8fc] px-5 py-5 sm:px-8 sm:py-6">
               <h2 className="text-xl font-bold text-[#172f55] sm:text-2xl">
@@ -1110,7 +1162,7 @@ export default function FormPengajuanPage() {
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 items-stretch gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
               {loading && (
                 <p className="col-span-full flex items-center gap-2 text-sm text-gray-500">
                   <Loader2 size={16} className="animate-spin" /> Memuat dokumen persyaratan...
@@ -1138,7 +1190,6 @@ export default function FormPengajuanPage() {
             </div>
           </section>
 
-          {/* SECTION PAKTA INTEGRITAS */}
           <section className="rounded-2xl bg-white p-5 shadow-sm sm:p-7">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#fff2ca] text-[#8a6b00]">
@@ -1194,7 +1245,6 @@ export default function FormPengajuanPage() {
             </div>
           )}
 
-          {/* SECTION FOOTER SUBMIT */}
           <section className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 py-5 sm:flex-row sm:px-7">
             {isSuspended ? (
               <>
