@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiError, errorMessage, fileUrl, getUploadedFileName, saveUploadedFileName } from '../services/api'
+import {
+  ApiError,
+  errorMessage,
+  fetchProtectedDocumentBlobUrl,
+  fileUrl,
+  getUploadedFileName,
+  openProtectedDocument,
+  saveUploadedFileName,
+} from '../services/api'
 import { getUser, saveUser } from '../services/auth'
 import {
   getActiveForm,
@@ -440,8 +448,14 @@ export default function useYudisiumForm(mode = 'create') {
             const fv = p.fieldValues.find((v) => memberIds.has(String(v.fieldId)))
             if (!fv || fv.value === '' || fv.value === null) return
             if (isFileType(f.type)) {
+              const fieldValueId = fv.id ?? fv.fieldValueId
               const rawCandidate =
-                fv.url || fv.fileUrl || fv.file_url || fv.downloadUrl || String(fv.value)
+                fv.dokumen_url ||
+                fv.url ||
+                fv.fileUrl ||
+                fv.file_url ||
+                fv.downloadUrl ||
+                String(fv.value)
               const rawUrl = String(rawCandidate)
               const resolvedUrl = /^(https?:\/\/|blob:|data:)/i.test(rawUrl)
                 ? rawUrl
@@ -449,9 +463,11 @@ export default function useYudisiumForm(mode = 'create') {
               const storedOriginalName = getUploadedFileName(fv.value) || getUploadedFileName(rawUrl)
               nextFiles[f.id] = {
                 existing: true,
-                fieldValueId: fv.id ?? fv.fieldValueId,
+                fieldValueId,
                 value: String(fv.value),
                 url: resolvedUrl,
+                openDocument: () => openProtectedDocument(fieldValueId, rawCandidate),
+                fetchBlobUrl: () => fetchProtectedDocumentBlobUrl(fieldValueId, rawCandidate),
                 name:
                   storedOriginalName ||
                   fv.fileName ||
@@ -790,6 +806,10 @@ export default function useYudisiumForm(mode = 'create') {
 
   const submit = async () => {
     setSubmitAttempted(true)
+    if (!integrityChecked) {
+      setSubmitError('Centang persetujuan Pakta Integritas terlebih dahulu sebelum mengirim pengajuan.')
+      return false
+    }
     if (!canSubmit) return false
 
     setSubmitting(true)
@@ -820,7 +840,7 @@ export default function useYudisiumForm(mode = 'create') {
         if (file instanceof File) {
           try {
             const up = await uploadDokumen(file)
-            const url = up?.file_path ?? up?.file_url ?? up?.url ?? up?.path ?? ''
+            const url = up?.file_path ?? up?.dokumen_url ?? up?.file_url ?? up?.url ?? up?.path ?? ''
             if (!url) throw new Error('Server tidak mengembalikan file_url')
             saveUploadedFileName(url, file.name)
             urls[f.id] = url
@@ -903,8 +923,13 @@ export default function useYudisiumForm(mode = 'create') {
           field_values,
         })
       } else {
+        const eventId = Number(activeForm?.eventId ?? event?.id)
+        if (!Number.isFinite(eventId) || eventId <= 0) {
+          setSubmitError('Periode yudisium aktif tidak valid. Silakan muat ulang halaman.')
+          return false
+        }
         await submitPengajuan({
-          yudisium_event_id: Number(activeForm?.eventId ?? event?.id),
+          yudisium_event_id: eventId,
           pakta_integritas: Boolean(integrityChecked),
           field_values,
         })
@@ -940,6 +965,9 @@ export default function useYudisiumForm(mode = 'create') {
               const rawId = mField[1]
               const primaryId = targetIdToPrimaryId.get(rawId) ?? rawId
               next[`f_${primaryId}`] = joinedMsg
+            }
+            if (key === 'pakta_integritas') {
+              next.pakta_integritas = joinedMsg
             }
           })
           setServerErrors(next)
@@ -1000,6 +1028,7 @@ export default function useYudisiumForm(mode = 'create') {
     submitAttempted,
     submitting,
     submitError,
+    openDocument: openProtectedDocument,
     submit,
   }
 }

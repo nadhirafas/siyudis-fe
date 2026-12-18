@@ -29,7 +29,11 @@ import {
 } from 'lucide-react'
 import Sidebar from '../../components/Sidebar'
 import { getUser, logout } from '../../services/auth'
-import { errorMessage } from '../../services/api'
+import {
+  errorMessage,
+  fetchProtectedDocumentBlobUrl,
+  openProtectedDocument,
+} from '../../services/api'
 import {
   listPengajuanStaf,
   getPengajuanStaf,
@@ -37,11 +41,12 @@ import {
   listEvents,
   savePenilaian,
   checklistAkhir,
+  kirimDraftBeritaAcara,
   ajukanBeritaAcara,
   updateBeritaAcaraMeta,
   previewBeritaAcara,
   exportBeritaAcara,
-} from '../../services/adminAPI'
+} from '../../services/adminApi'
 import { normalizePengajuan, normalizeProdi, formatDate } from '../../services/normalize'
 
 const PAGE_SIZE = 10
@@ -476,7 +481,8 @@ function normalizeDocUrl(val) {
   }
   if (typeof val === 'object') {
     return normalizeDocUrl(
-      val.url ||
+      val.dokumen_url ||
+        val.url ||
         val.file_url ||
         val.download_url ||
         val.preview_url ||
@@ -835,6 +841,15 @@ function StudentBeritaAcaraModal({
   const [fieldErrors, setFieldErrors] = useState({})
   const [docViewer, setDocViewer] = useState(null)
 
+  const closeDocViewer = useCallback(() => {
+    setDocViewer((prev) => {
+      if (prev?.isBlob && prev?.url) {
+        URL.revokeObjectURL(prev.url)
+      }
+      return null
+    })
+  }, [])
+
   useEffect(() => {
     const allUnsaved = readJsonStorage(UNSAVED_MODAL_DRAFTS_KEY, {})
     const savedUnsaved = unsavedKey ? allUnsaved[unsavedKey] : null
@@ -848,21 +863,21 @@ function StudentBeritaAcaraModal({
     setSubmitError('')
     setFieldErrors({})
     setEditUnlocked(!isConfirmed)
-    setDocViewer(null)
-  }, [unsavedKey, initialDraft, isConfirmed])
+    closeDocViewer()
+  }, [unsavedKey, initialDraft, isConfirmed, closeDocViewer])
 
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return
       if (docViewer) {
-        setDocViewer(null)
+        closeDocViewer()
       } else {
         onClose()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [docViewer, onClose])
+  }, [docViewer, closeDocViewer, onClose])
 
   const updateField = (key, val) => {
     setFieldErrors((prev) => {
@@ -926,27 +941,46 @@ function StudentBeritaAcaraModal({
     return ''
   }
 
-  const handleBerkasClick = (url, label) => {
+  const handleBerkasClick = async (url, label) => {
     const freshUrls = getDocumentUrls(activeStudent)
     const resolvedUrl = url || freshUrls[keyByLabel(label)] || freshUrls.fallback || ''
 
-    if (resolvedUrl) {
-      window.open(resolvedUrl, '_blank', 'noopener,noreferrer')
-      setDocViewer({ label, url: resolvedUrl, error: '' })
+    if (!resolvedUrl) {
+      if (typeof onOpenDocument === 'function') {
+        onOpenDocument('', label, activeStudent)
+      }
+      setDocViewer({
+        label,
+        url: '',
+        isBlob: false,
+        loading: false,
+        error: loadingDocs
+          ? `Sedang memuat data berkas "${label}" untuk ${identity.nama}... Coba klik kembali beberapa saat lagi.`
+          : `Tautan berkas "${label}" belum tersedia pada data pengajuan ${identity.nama}. Periksa apakah berkas sudah diunggah di menu Pengajuan Yudisium atau pastikan API pengajuan mengembalikan URL/path berkas.`,
+      })
       return
     }
 
-    if (typeof onOpenDocument === 'function') {
-      onOpenDocument('', label, activeStudent)
+    closeDocViewer()
+    setDocViewer({ label, url: '', isBlob: false, loading: true, error: '' })
+    try {
+      const blobUrl = await fetchProtectedDocumentBlobUrl(null, resolvedUrl)
+      setDocViewer({
+        label,
+        url: blobUrl,
+        isBlob: Boolean(blobUrl && blobUrl.startsWith('blob:')),
+        loading: false,
+        error: '',
+      })
+    } catch (err) {
+      setDocViewer({
+        label,
+        url: '',
+        isBlob: false,
+        loading: false,
+        error: errorMessage(err, `Gagal memuat berkas "${label}".`),
+      })
     }
-
-    setDocViewer({
-      label,
-      url: '',
-      error: loadingDocs
-        ? `Sedang memuat data berkas "${label}" untuk ${identity.nama}... Coba klik kembali beberapa saat lagi.`
-        : `Tautan berkas "${label}" belum tersedia pada data pengajuan ${identity.nama}. Periksa apakah berkas sudah diunggah di menu Pengajuan Yudisium atau pastikan API pengajuan mengembalikan URL/path berkas.`,
-    })
   }
 
   const inputBase =
@@ -1321,7 +1355,7 @@ function StudentBeritaAcaraModal({
       {docViewer && (
         <div
           onClick={(e) => {
-            if (e.target === e.currentTarget) setDocViewer(null)
+            if (e.target === e.currentTarget) closeDocViewer()
           }}
           className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
         >
@@ -1337,18 +1371,17 @@ function StudentBeritaAcaraModal({
               </div>
               <div className="flex items-center gap-2">
                 {docViewer.url && (
-                  <a
-                    href={docViewer.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => window.open(docViewer.url, '_blank', 'noopener,noreferrer')}
                     className="inline-flex h-[30px] items-center gap-1 rounded-lg bg-[#0A477F] px-3 text-[10px] font-bold text-white hover:bg-[#083866]"
                   >
                     Buka Tab Baru <ExternalLink size={11} />
-                  </a>
+                  </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => setDocViewer(null)}
+                  onClick={closeDocViewer}
                   className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                 >
                   <X size={16} />
@@ -1357,16 +1390,21 @@ function StudentBeritaAcaraModal({
             </div>
 
             <div className="flex-1 overflow-auto bg-[#F8FAFC] p-4">
-              {docViewer.error ? (
+              {docViewer.loading ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-[11px] text-[#64748B]">
+                  <Loader2 size={15} className="animate-spin" /> Memuat berkas terproteksi...
+                </div>
+              ) : docViewer.error ? (
                 <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-[11px] text-amber-800">
                   <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-600" />
                   <span>{docViewer.error}</span>
                 </div>
-              ) : /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(docViewer.url) ? (
-                <img
+              ) : /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(docViewer.label) ||
+                docViewer.isBlob ? (
+                <iframe
+                  title={docViewer.label}
                   src={docViewer.url}
-                  alt={docViewer.label}
-                  className="mx-auto max-h-[65vh] rounded-xl border border-[#CBD5E1] bg-white object-contain"
+                  className="h-[65vh] w-full rounded-xl border border-[#CBD5E1] bg-white"
                 />
               ) : (
                 <iframe
@@ -1404,8 +1442,8 @@ function SendDraftModal({ prodiKode, periodeLabel, rows, busy, onClose, onConfir
           Kirim Draf Berita Acara ke Mahasiswa?
         </h3>
         <p className="mt-1.5 text-center text-[10.5px] leading-relaxed text-[#64748B]">
-          Sistem akan memproses checklist/draf Berita Acara Yudisium untuk seluruh mahasiswa
-          terverifikasi pada program studi ini agar dapat diperiksa dan dikonfirmasi.
+          Sistem akan mengirim draf Berita Acara Yudisium untuk seluruh mahasiswa terverifikasi
+          pada program studi ini agar dapat diperiksa dan dikonfirmasi.
         </p>
 
         <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-[10.5px]">
@@ -2206,15 +2244,19 @@ export default function BeritaAcara() {
     }
   }
 
-  const handleOpenDocument = (url, label, student) => {
-    if (url) {
-      window.open(url, '_blank', 'noopener,noreferrer')
+  const handleOpenDocument = async (url, label, student) => {
+    if (!url) {
+      flash(
+        'error',
+        `Tautan file ${label} untuk ${getStudentDisplayIdentity(student).nama} belum dilampirkan dari server. Silakan cek detail berkas di menu Pengajuan Yudisium.`
+      )
       return
     }
-    flash(
-      'error',
-      `Tautan file ${label} untuk ${getStudentDisplayIdentity(student).nama} belum dilampirkan dari server. Silakan cek detail berkas di menu Pengajuan Yudisium.`
-    )
+    try {
+      await openProtectedDocument(null, url)
+    } catch (err) {
+      flash('error', errorMessage(err, `Gagal membuka berkas ${label}.`))
+    }
   }
 
   const runBulk = async (list, action) => {
@@ -2222,7 +2264,7 @@ export default function BeritaAcara() {
     for (const st of list) {
       const idInfo = getStudentDisplayIdentity(st)
       try {
-        await action(st.id)
+        await action(st)
         out.push({ id: st.id, nama: idInfo.nama, ok: true })
       } catch (err) {
         out.push({
@@ -2238,7 +2280,14 @@ export default function BeritaAcara() {
 
   const handleBulkSend = async () => {
     setBusy(true)
-    const out = await runBulk(targets.send, checklistAkhir)
+    const out = await runBulk(targets.send, async (st) => {
+      const baId = st.beritaAcaraId || st.raw?.berita_acara_id || st.raw?.berita_acara?.id
+      if (baId) {
+        await kirimDraftBeritaAcara(baId, { pengajuan_id: Number(st.id) })
+      } else {
+        await checklistAkhir(st.id)
+      }
+    })
     setBusy(false)
     setConfirm(null)
     setResults({
@@ -2248,7 +2297,7 @@ export default function BeritaAcara() {
       } mahasiswa Prodi ${selectedProdi?.kode || ''}.`,
       results: out,
       footnote:
-        'Periksa status terbaru mahasiswa pada tabel setelah proses checklist/pengiriman selesai.',
+        'Periksa status terbaru mahasiswa pada tabel setelah proses pengiriman draf selesai.',
       ctaLabel: 'Selesai',
     })
     loadAll()
@@ -2256,7 +2305,7 @@ export default function BeritaAcara() {
 
   const handleBulkChecklist = async () => {
     setBusy(true)
-    const out = await runBulk(targets.checklist, checklistAkhir)
+    const out = await runBulk(targets.checklist, (st) => checklistAkhir(st.id))
     setBusy(false)
     setConfirm(null)
     setResults({
@@ -2293,12 +2342,23 @@ export default function BeritaAcara() {
         await checklistAkhir(st.id)
       }
 
-      const created = await ajukanBeritaAcara({
-        yudisium_event_id: Number(effectiveEvent.id),
-        program_studi_id: Number(selectedProdiId),
-        pengajuan_ids: targets.ajukan.map((p) => Number(p.id)),
-      })
-      const baId = created?.id ?? created?.berita_acara_id ?? created?.berita_acara?.id
+      const existingBaId =
+        targets.ajukan.find((p) => p.beritaAcaraId)?.beritaAcaraId ||
+        submittedBaMap[String(targets.ajukan[0]?.id)]?.baId
+
+      const created = existingBaId
+        ? await ajukanBeritaAcara(existingBaId, {
+            yudisium_event_id: Number(effectiveEvent.id),
+            program_studi_id: Number(selectedProdiId),
+            pengajuan_ids: targets.ajukan.map((p) => Number(p.id)),
+          })
+        : await ajukanBeritaAcara(null, {
+            yudisium_event_id: Number(effectiveEvent.id),
+            program_studi_id: Number(selectedProdiId),
+            pengajuan_ids: targets.ajukan.map((p) => Number(p.id)),
+          })
+      const baId =
+        created?.id ?? created?.berita_acara_id ?? created?.berita_acara?.id ?? existingBaId
 
       const meta = {}
       if (nomorSurat.trim()) {

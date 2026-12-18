@@ -54,7 +54,7 @@ import {
   listFields,
   createEvent,
   updateEvent,
-} from '../../services/adminAPI'
+} from '../../services/adminApi'
 import {
   normalizePengajuan,
   normalizeProdi,
@@ -693,13 +693,13 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
   const handlePreview = async () => {
     setActionError('')
     if (replacementFile && localPreviewUrl) {
-      window.open(localPreviewUrl, '_blank')
+      window.open(localPreviewUrl, '_blank', 'noopener,noreferrer')
       return
     }
     if (!docItem.fieldValueId && !docItem.file) return
     setBusyAction('view')
     try {
-      await openProtectedDocument(docItem.fieldValueId, fileName || href)
+      await openProtectedDocument(docItem.fieldValueId, docItem.file || href)
     } catch (err) {
       setActionError(errorMessage(err, 'Gagal membuka berkas.'))
     } finally {
@@ -721,7 +721,7 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
     if (!docItem.fieldValueId && !docItem.file) return
     setBusyAction('download')
     try {
-      const blobUrl = await fetchProtectedDocumentBlobUrl(docItem.fieldValueId, fileName || href)
+      const blobUrl = await fetchProtectedDocumentBlobUrl(docItem.fieldValueId, docItem.file || href)
       if (!blobUrl) return
       const a = document.createElement('a')
       a.href = blobUrl
@@ -814,7 +814,7 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
               type="button"
               onClick={handlePreview}
               disabled={busyAction === 'view'}
-              className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white text-[9.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-60 cursor-pointer"
+              className="flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white text-[9.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-60"
             >
               {busyAction === 'view' ? (
                 <Loader2 size={11} className="animate-spin" />
@@ -831,7 +831,7 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0A477F] text-[9.5px] font-bold text-white hover:bg-[#083866] cursor-pointer"
+            className="flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-[#0A477F] text-[9.5px] font-bold text-white hover:bg-[#083866]"
           >
             <Upload size={11} /> Ganti Berkas
           </button>
@@ -844,7 +844,7 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
                 type="button"
                 onClick={handleDownload}
                 disabled={busyAction === 'download'}
-                className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0A477F] text-[9.5px] font-bold text-white hover:bg-[#083866] disabled:opacity-60 cursor-pointer"
+                className="flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-[#0A477F] text-[9.5px] font-bold text-white hover:bg-[#083866] disabled:opacity-60"
               >
                 {busyAction === 'download' ? (
                   <Loader2 size={11} className="animate-spin" />
@@ -857,7 +857,7 @@ function DocumentCard({ docItem, index, editMode, replacementFile, onSelectFile 
                 type="button"
                 onClick={handlePreview}
                 disabled={busyAction === 'view'}
-                className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white text-[9.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-60 cursor-pointer"
+                className="flex h-7 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white text-[9.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-60"
               >
                 {busyAction === 'view' ? (
                   <Loader2 size={11} className="animate-spin" />
@@ -1033,6 +1033,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
 
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
     getPengajuanStaf(studentId)
       .then(async (data) => {
         if (cancelled) return
@@ -1084,7 +1085,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
     return fresh
   }
 
-const pickVal = (...vals) => {
+  const pickVal = (...vals) => {
     for (const v of vals) {
       if (v !== undefined && v !== null && String(v).trim() !== '') return v
     }
@@ -1132,9 +1133,9 @@ const pickVal = (...vals) => {
 
   const readCachedDraftForStudent = (id) => {
     try {
-      const raw = window.localStorage.getItem('ba_student_drafts_v1')
-      if (!raw) return {}
-      const parsed = JSON.parse(raw)
+      const stored = window.localStorage.getItem('ba_student_drafts_v1')
+      if (!stored) return {}
+      const parsed = JSON.parse(stored)
       return parsed?.[String(id)] || parsed?.[id] || {}
     } catch {
       return {}
@@ -1144,19 +1145,14 @@ const pickVal = (...vals) => {
   const submitPenilaianToBackend = async (predikatVal, ipkVal) => {
     const trimmedPredikat = String(predikatVal || '').trim()
     const rawPenilaian =
-      detail?.penilaian ||
-      detail?.raw?.penilaian ||
-      detail?.data_penilaian ||
-      detail?.raw ||
+      raw?.penilaian ||
+      raw?.data_penilaian ||
+      raw ||
       {}
     const cachedDraft = readCachedDraftForStudent(studentId)
-    const answersList = detail?.answers || editForm?.extraAnswers || []
+    const answersList = detail?.allAnswers || detail?.answers || []
 
     const persenNilaiDRaw = pickVal(
-      editForm?.persenNilaiD,
-      editForm?.jumlahNilaiD,
-      detail?.persenNilaiD,
-      detail?.jumlahNilaiD,
       rawPenilaian?.persen_nilai_d,
       rawPenilaian?.jumlah_nilai_d,
       findAnswerByKeys(answersList, [/nilai\s*d/, /persen.*d/]),
@@ -1164,8 +1160,6 @@ const pickVal = (...vals) => {
     )
 
     const sksDitempuhRaw = pickVal(
-      editForm?.sksDitempuh,
-      detail?.sksDitempuh,
       rawPenilaian?.sks_ditempuh,
       rawPenilaian?.total_sks,
       findAnswerByKeys(answersList, [/\bsks\b/, /sks.*ditempuh/]),
@@ -1173,10 +1167,6 @@ const pickVal = (...vals) => {
     )
 
     const similarityRaw = pickVal(
-      editForm?.similarityIndex,
-      editForm?.similarity,
-      detail?.similarityIndex,
-      detail?.similarity,
       rawPenilaian?.similarity_index,
       rawPenilaian?.similarity,
       findAnswerByKeys(answersList, [/similarity/, /turnitin/, /plagiasi/]),
@@ -1184,8 +1174,6 @@ const pickVal = (...vals) => {
     )
 
     const skorInggrisRaw = pickVal(
-      editForm?.skorBahasaInggris,
-      detail?.skorBahasaInggris,
       rawPenilaian?.skor_bahasa_inggris,
       rawPenilaian?.bahasa_inggris,
       findAnswerByKeys(answersList, [/bahasa.*inggris/, /toefl/, /tevocs/, /ielts/]),
@@ -1193,10 +1181,6 @@ const pickVal = (...vals) => {
     )
 
     const statusJudulPaRaw = pickVal(
-      editForm?.statusJudulPa,
-      editForm?.judulPaStatus,
-      detail?.statusJudulPa,
-      detail?.judulPaStatus,
       rawPenilaian?.status_judul_pa,
       rawPenilaian?.judul_pa_status,
       findAnswerByKeys(answersList, [/status.*judul.*pa/, /judul.*pa.*disetujui/, /persetujuan.*pa/]),
@@ -1204,10 +1188,6 @@ const pickVal = (...vals) => {
     )
 
     const statusBebasRaw = pickVal(
-      editForm?.statusBebasPelanggaran,
-      editForm?.statusEtik,
-      detail?.statusBebasPelanggaran,
-      detail?.statusEtik,
       rawPenilaian?.status_bebas_pelanggaran,
       rawPenilaian?.bebas_pelanggaran,
       rawPenilaian?.status_etik,
@@ -1367,6 +1347,7 @@ const pickVal = (...vals) => {
       setBusy('')
     }
   }
+
   const showTtlField = Boolean(detail?.fieldIds?.ttl) || Boolean(detail?.ttl)
   const labelCls = 'mb-1 block text-[8.5px] font-bold uppercase tracking-wider text-[#64748B]'
   const readCls =
@@ -1420,7 +1401,7 @@ const pickVal = (...vals) => {
                   }`}
                 >
                   <span>{notice.text}</span>
-                  <button onClick={() => setNotice(null)} className="shrink-0">
+                  <button type="button" onClick={() => setNotice(null)} className="shrink-0">
                     <X size={13} />
                   </button>
                 </div>
@@ -1930,7 +1911,7 @@ function PeriodSection({ events, forms, onReload }) {
               }`}
             >
               <span>{notice.text}</span>
-              <button onClick={() => setNotice(null)} className="shrink-0">
+              <button type="button" onClick={() => setNotice(null)} className="shrink-0">
                 <X size={12} />
               </button>
             </div>
@@ -2047,6 +2028,7 @@ function PeriodSection({ events, forms, onReload }) {
 
 export default function AdminPengajuanYudisium() {
   const navigate = useNavigate()
+  const profileRef = useRef(null)
 
   const [user] = useState(() => getUser())
   const [profileOpen, setProfileOpen] = useState(false)
@@ -2070,6 +2052,23 @@ export default function AdminPengajuanYudisium() {
   const [searchFocused, setSearchFocused] = useState(false)
 
   const [selected, setSelected] = useState(null)
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setProfileOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
 
   const loadAll = useCallback(
     () =>
@@ -2221,7 +2220,7 @@ export default function AdminPengajuanYudisium() {
             </p>
           </div>
 
-          <div className="relative shrink-0">
+          <div ref={profileRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setProfileOpen(!profileOpen)}
@@ -2265,6 +2264,7 @@ export default function AdminPengajuanYudisium() {
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[11px] text-rose-700 sm:px-5">
               <span>{loadError}</span>
               <button
+                type="button"
                 onClick={() => {
                   setLoading(true)
                   loadAll()

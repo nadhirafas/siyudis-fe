@@ -34,37 +34,43 @@ export async function getMyPengajuan() {
   }
 }
 
-// Upload satu berkas (maks 5MB; pdf/jpg/jpeg/png). Mengembalikan data berisi file_url.
+// Upload satu berkas (maks 5MB; pdf/jpg/jpeg/png). Mengembalikan data berisi file_url / dokumen_url.
 export async function uploadDokumen(file) {
   const formData = new FormData()
   formData.append('file', file)
   return unwrap(await apiRequest('/uploads', { method: 'POST', formData }))
 }
 
-// Body: { yudisium_event_id, field_values: [{ form_field_id, value }] } — hanya 1x seumur mahasiswa (409)
+// Body: { yudisium_event_id, pakta_integritas: true, field_values: [{ form_field_id, value }] }
 export const submitPengajuan = (body) =>
   apiRequest('/pengajuan', { method: 'POST', body })
 
-// Body: { field_values: [...] } — hanya selama status masih 'submitted' (409 bila sudah diproses)
+// Body: { pakta_integritas: true, field_values: [...] }
 export const revisiPengajuan = (body) =>
   apiRequest('/pengajuan', { method: 'PUT', body })
 
 /* =========================================================
-   MAHASISWA — Konfirmasi Data & Berita Acara
+   MAHASISWA — Konfirmasi Data & Berita Acara (kontrak baru)
 ========================================================= */
 export const getBeritaAcaraMahasiswa = async () =>
   unwrap(await apiRequest('/pengajuan/me/berita-acara'))
 
-export const getRekap = async () => {
-  try {
-    return unwrap(await apiRequest('/pengajuan/me/berita-acara'))
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404) {
-      return unwrap(await apiRequest('/pengajuan/me/rekap'))
-    }
-    throw err
-  }
-}
+export const getRekap = async () => getBeritaAcaraMahasiswa()
+
+export const konfirmasiBeritaAcara = (body = {}) =>
+  apiRequest('/pengajuan/me/berita-acara/konfirmasi', {
+    method: 'POST',
+    body,
+  })
+
+export const kirimCatatanRevisiBeritaAcara = ({ catatan, pernyataan = true }) =>
+  apiRequest('/pengajuan/me/berita-acara/catatan-revisi', {
+    method: 'POST',
+    body: {
+      catatan: String(catatan || '').trim(),
+      pernyataan: Boolean(pernyataan),
+    },
+  })
 
 // Body: { konfirmasi?: 'benar' | 'salah', catatan?: '...', pernyataan?: boolean }
 export const konfirmasiData = async (body = {}) => {
@@ -77,19 +83,13 @@ export const konfirmasiData = async (body = {}) => {
     ).trim()
     const agreed = Boolean(body?.pernyataan ?? body?.agreeTerms ?? true)
 
-    return apiRequest('/pengajuan/me/berita-acara/catatan-revisi', {
-      method: 'POST',
-      body: {
-        catatan: noteText,
-        pernyataan: agreed,
-      },
+    return kirimCatatanRevisiBeritaAcara({
+      catatan: noteText,
+      pernyataan: agreed,
     })
   }
 
-  return apiRequest('/pengajuan/me/berita-acara/konfirmasi', {
-    method: 'POST',
-    body,
-  })
+  return konfirmasiBeritaAcara({})
 }
 
 /* =========================================================

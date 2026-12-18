@@ -166,6 +166,9 @@ export function fileUrl(path) {
   const raw = String(path).trim()
   if (/^(https?:\/\/|blob:|data:)/i.test(raw)) return raw
   const clean = raw.replace(/^\/+/, '').replace(/^public\//i, '')
+  if (clean.startsWith('api/')) {
+    return `${BACKEND_ORIGIN}/${clean}`
+  }
   if (clean.startsWith('pengajuan-dokumen/')) {
     return `${API_URL}/${clean}`
   }
@@ -173,6 +176,34 @@ export function fileUrl(path) {
     return `${BACKEND_ORIGIN}/${clean}`
   }
   return `${BACKEND_ORIGIN}/storage/${clean}`
+}
+
+function normalizeProtectedDocPath(input) {
+  if (!input) return ''
+  const raw = String(input).trim()
+  if (/^(blob:|data:)/i.test(raw)) return raw
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw)
+      let pathname = u.pathname
+      if (pathname.startsWith('/api/')) {
+        pathname = pathname.slice(4)
+      }
+      return `${pathname}${u.search}`
+    } catch {
+      return raw
+    }
+  }
+
+  let clean = raw.replace(/^\/+/, '').replace(/^public\//i, '')
+  if (clean.startsWith('api/')) {
+    clean = clean.slice(4)
+  }
+  if (/^\d+$/.test(clean)) {
+    return `/pengajuan-dokumen/${clean}`
+  }
+  return `/${clean}`
 }
 
 function inferMimeType(hint = '', currentType = '') {
@@ -185,35 +216,39 @@ function inferMimeType(hint = '', currentType = '') {
   return currentType || 'application/octet-stream'
 }
 
-export async function fetchProtectedDocumentBlobUrl(fieldValueId, fallbackUrl = '') {
-  let blob = null
-  if (fieldValueId !== undefined && fieldValueId !== null && String(fieldValueId).trim() !== '') {
-    blob = await apiRequest(`/pengajuan-dokumen/${fieldValueId}`, {
-      responseType: 'blob',
-    })
-  } else {
-    const resolved = fileUrl(fallbackUrl)
-    if (!resolved) return ''
-    if (/^(blob:|data:)/i.test(resolved)) return resolved
-    if (resolved.startsWith(API_URL)) {
-      const apiPath = resolved.slice(API_URL.length)
-      blob = await apiRequest(apiPath, { responseType: 'blob' })
-    } else {
-      return resolved
+export async function fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackUrl = '') {
+  const candidate =
+    fieldValueIdOrUrl !== undefined &&
+    fieldValueIdOrUrl !== null &&
+    String(fieldValueIdOrUrl).trim() !== ''
+      ? fieldValueIdOrUrl
+      : fallbackUrl
+
+  if (!candidate) return ''
+
+  const normalized = normalizeProtectedDocPath(candidate)
+  if (/^(blob:|data:)/i.test(normalized)) return normalized
+
+  // Jika URL absolut ke host eksternal selain API_URL / BACKEND_ORIGIN, kembalikan langsung
+  if (/^https?:\/\//i.test(normalized)) {
+    const allowedOrigin = API_URL || BACKEND_ORIGIN
+    if (!allowedOrigin || !normalized.startsWith(allowedOrigin)) {
+      return normalized
     }
   }
 
+  const blob = await apiRequest(normalized, { responseType: 'blob' })
   if (!blob) return ''
-  const mime = inferMimeType(fallbackUrl, blob.type)
+  const mime = inferMimeType(fallbackUrl || String(candidate), blob.type)
   const typedBlob = mime !== blob.type ? new Blob([blob], { type: mime }) : blob
   return URL.createObjectURL(typedBlob)
 }
 
-export async function openProtectedDocument(fieldValueId, fallbackUrl = '') {
-  const url = await fetchProtectedDocumentBlobUrl(fieldValueId, fallbackUrl)
+export async function openProtectedDocument(fieldValueIdOrUrl, fallbackUrl = '') {
+  const url = await fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackUrl)
   if (!url) return
 
-  const win = window.open(url, '_blank')
+  const win = window.open(url, '_blank', 'noopener,noreferrer')
   if (!win) {
     const a = document.createElement('a')
     a.href = url

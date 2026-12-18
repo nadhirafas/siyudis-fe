@@ -17,13 +17,17 @@ export const resolveDocumentUrl = (value) => {
     if (!trimmed || trimmed === '-') return ''
     if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) return trimmed
 
-    const origin = getBackendOrigin()
     const cleanPath = trimmed.replace(/^\/+/, '')
-    return origin ? `${origin}/${cleanPath}` : `/${cleanPath}`
+    if (cleanPath.startsWith('api/')) {
+      const origin = getBackendOrigin()
+      return origin ? `${origin}/${cleanPath}` : `/${cleanPath}`
+    }
+    return `/${cleanPath}`
   }
 
   if (typeof value === 'object') {
     const candidates = [
+      value.dokumen_url,
       value.url,
       value.file_url,
       value.download_url,
@@ -78,8 +82,9 @@ export const deleteField = (formId, fieldId) =>
 /* =========================================================
    Periode Yudisium / Events
 ========================================================= */
-export const listEvents = async (params) => unwrapList(await apiRequest('/admin/events', { params }))
-export const getEvent = async (id) => unwrap(await apiRequest(`/admin/events/${id}`))
+export const listEvents = async (params) =>
+  unwrapList(await apiRequest('/yudisium-events', { params }))
+export const getEvent = async (id) => unwrap(await apiRequest(`/yudisium-events/${id}`))
 export const createEvent = (body) =>
   apiRequest('/staf-akademik/yudisium-events', { method: 'POST', body })
 export const updateEvent = (id, body) =>
@@ -137,10 +142,12 @@ export const uploadDokumenStaf = async (file) => {
 
   return (
     data?.file_path ??
+    data?.dokumen_url ??
     data?.file_url ??
     data?.url ??
     data?.path ??
     data?.data?.file_path ??
+    data?.data?.dokumen_url ??
     data?.data?.file_url ??
     data?.data?.path ??
     ''
@@ -169,10 +176,24 @@ export const getRiwayatRingkasan = async (params = {}) =>
   unwrap(await apiRequest('/admin/riwayat/ringkasan', { params }))
 
 /* =========================================================
-   ADMIN (Staf Akademik) — Berita Acara  (folder 5 & 10)
+   ADMIN (Staf Akademik) — Berita Acara  (alur baru)
 ========================================================= */
-export const ajukanBeritaAcara = async (body) =>
+export const createBeritaAcaraDraft = async (body) =>
   unwrap(await apiRequest('/staf-akademik/berita-acara', { method: 'POST', body }))
+export const kirimDraftBeritaAcara = async (id, body = {}) =>
+  unwrap(
+    await apiRequest(`/staf-akademik/berita-acara/${id}/kirim-draft`, {
+      method: 'POST',
+      body,
+    })
+  )
+export const ajukanBeritaAcara = async (id, body = {}) =>
+  unwrap(
+    await apiRequest(`/staf-akademik/berita-acara/${id}/ajukan`, {
+      method: 'POST',
+      body,
+    })
+  )
 export const updateBeritaAcaraMeta = (id, body) =>
   apiRequest(`/staf-akademik/berita-acara/${id}`, { method: 'PATCH', body })
 export const previewBeritaAcara = async (id) =>
