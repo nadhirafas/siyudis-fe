@@ -33,7 +33,8 @@ import {
   approveBeritaAcara,
   rejectBeritaAcara,
   previewBeritaAcaraHtml,
-  exportBeritaAcaraPdf
+  exportBeritaAcaraPdf,
+  getBeritaAcaraMahasiswa,
 } from '../../services/approverService'
 import ugmLogo from '../../assets/ugm-logo.png'
 
@@ -91,12 +92,16 @@ function formatDateIndo(dateString) {
 function mapPengajuanStudents(pengajuanList = []) {
   return pengajuanList.map((p, idx) => {
     const nama =
+      p.nama ||
+      p.user?.nama ||
       p.user?.name ||
       p.mahasiswa?.name ||
       p.nama ||
       p.nama_mahasiswa ||
       `Mahasiswa ${idx + 1}`
     const nim =
+      p.nomor_induk ||
+      p.user?.nomor_induk ||
       p.user?.nim ||
       p.mahasiswa?.nim ||
       p.nim ||
@@ -110,7 +115,7 @@ function mapPengajuanStudents(pengajuanList = []) {
       '-'
 
     return {
-      id: p.id || idx + 1,
+      id: p.pengajuan_id || p.id || idx + 1,
       initials: getInitials(nama),
       name: nama,
       nim,
@@ -376,9 +381,10 @@ export default function KaprodiBeritaAcaraPage() {
     }
 
     try {
-      const [detailRes, previewRes] = await Promise.all([
+      const [detailRes, previewRes, mahasiswaRes] = await Promise.all([
         getBeritaAcaraDetail('kaprodi', baId),
         previewBeritaAcaraHtml(baId).catch(() => null),
+        getBeritaAcaraMahasiswa('kaprodi', baId).catch(() => null),
       ])
 
       const detail = detailRes?.data
@@ -391,7 +397,9 @@ export default function KaprodiBeritaAcaraPage() {
             detail.yudisium_event?.nama_event ||
             'Periode Aktif',
           docNumber: detail.nomor_surat || detail.nomor_dokumen || detail.nomor_ba || `BA-${detail.id}`,
-          students: mapPengajuanStudents(detail.pengajuan || []),
+          students: mapPengajuanStudents(
+            Array.isArray(mahasiswaRes?.data) ? mahasiswaRes.data : detail.pengajuan || []
+          ),
         })
       }
 
@@ -826,6 +834,7 @@ export default function KaprodiBeritaAcaraPage() {
                           <div className="h-[680px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
                             {activePreviewHtml ? (
                               <iframe
+                                sandbox=""
                                 srcDoc={activePreviewHtml}
                                 title={`Pratinjau ${activeDraftDetail.periode}`}
                                 className="h-full w-full border-0"
@@ -1166,6 +1175,7 @@ export default function KaprodiBeritaAcaraPage() {
                   </div>
                 ) : historyPreviewHtml ? (
                   <iframe
+                    sandbox=""
                     srcDoc={historyPreviewHtml}
                     title={`Pratinjau ${previewHistoryDoc.periode}`}
                     className="h-full w-full border-0"

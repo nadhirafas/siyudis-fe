@@ -36,7 +36,9 @@ import {
   approveBeritaAcara,
   rejectBeritaAcara,
   previewBeritaAcaraHtml,
-  exportBeritaAcaraPdf
+  exportBeritaAcaraPdf,
+  getBeritaAcaraMahasiswa,
+  getBeritaAcaraStatusProdi,
 } from '../../services/approverService'
 import ugmLogo from '../../assets/ugm-logo.png'
 
@@ -103,12 +105,16 @@ function formatDateIndo(dateString) {
 function mapPengajuanStudents(pengajuanList = []) {
   return pengajuanList.map((p, idx) => {
     const nama =
+      p.nama ||
+      p.user?.nama ||
       p.user?.name ||
       p.mahasiswa?.name ||
       p.nama ||
       p.nama_mahasiswa ||
       `Mahasiswa ${idx + 1}`
     const nim =
+      p.nomor_induk ||
+      p.user?.nomor_induk ||
       p.user?.nim ||
       p.mahasiswa?.nim ||
       p.nim ||
@@ -122,7 +128,7 @@ function mapPengajuanStudents(pengajuanList = []) {
       '-'
 
     return {
-      id: p.id || idx + 1,
+      id: p.pengajuan_id || p.id || idx + 1,
       initials: getInitials(nama),
       name: nama,
       nim,
@@ -414,9 +420,10 @@ export default function KadepBeritaAcaraPage() {
 
     setLoadingDetail(true)
     try {
-      const [detailRes, previewRes] = await Promise.all([
+      const [detailRes, previewRes, mahasiswaRes] = await Promise.all([
         getBeritaAcaraDetail('kadep', baId),
         previewBeritaAcaraHtml(baId).catch(() => null),
+        getBeritaAcaraMahasiswa('kadep', baId).catch(() => null),
       ])
 
       const detail = detailRes?.data
@@ -429,7 +436,9 @@ export default function KadepBeritaAcaraPage() {
             detail.yudisium_event?.nama_event ||
             'Periode Aktif',
           docNumber: detail.nomor_surat || detail.nomor_dokumen || detail.nomor_ba || `BA-${detail.id}`,
-          students: mapPengajuanStudents(detail.pengajuan || []),
+          students: mapPengajuanStudents(
+            Array.isArray(mahasiswaRes?.data) ? mahasiswaRes.data : detail.pengajuan || []
+          ),
         })
       }
 
@@ -446,12 +455,12 @@ export default function KadepBeritaAcaraPage() {
     setErrorBanner(null)
 
     try {
-      const [profileRes, prodiRes, approvedKaprodiRes, approvedManitRes, completedRes] = await Promise.all([
+      const [profileRes, prodiRes, approvedManitRes, completedRes, statusProdiRes] = await Promise.all([
         getMyProfile().catch(() => null),
         getProgramStudiList().catch(() => null),
-        getBeritaAcaraList('kadep', { status: 'approved_kaprodi', limit: 100 }).catch(() => null),
         getBeritaAcaraList('kadep', { status: 'approved_manit', limit: 100 }).catch(() => null),
         getBeritaAcaraList('kadep', { status: 'completed', limit: 100 }).catch(() => null),
+        getBeritaAcaraStatusProdi('kadep').catch(() => null),
       ])
 
       if (profileRes?.data) {
@@ -471,10 +480,9 @@ export default function KadepBeritaAcaraPage() {
         })
       }
 
-      const approvedKaprodiItems = approvedKaprodiRes?.data?.data || approvedKaprodiRes?.data || []
       const approvedManitItems = approvedManitRes?.data?.data || approvedManitRes?.data || []
       const completedItems = completedRes?.data?.data || completedRes?.data || []
-      const allItems = [...approvedKaprodiItems, ...approvedManitItems, ...completedItems]
+      const allItems = [...approvedManitItems, ...completedItems]
 
       PRODI_ORDER.forEach((code) => {
         const prodiItems = allItems.filter((item) => resolveProdiCode(item) === code)
@@ -482,10 +490,7 @@ export default function KadepBeritaAcaraPage() {
         // Pending di Kadep = status approved_manit, ATAU approved_kaprodi yang sudah di-approve Manit dan belum di-approve Kadep
         const pendingItem = prodiItems.find(
           (item) =>
-            (item.status === 'approved_manit' && !item.approved_kadep_at) ||
-            (item.status === 'approved_kaprodi' &&
-              Boolean(item.approved_manit_at) &&
-              !item.approved_kadep_at)
+            item.status === 'approved_manit' && !item.approved_kadep_at
         )
 
         // History di Kadep = status completed atau sudah memiliki approved_kadep_at
@@ -519,6 +524,24 @@ export default function KadepBeritaAcaraPage() {
           nextMap[code].activeDraftMeta = null
         } else {
           nextMap[code].status = 'unsubmitted'
+        }
+      })
+
+      // Lengkapi dengan status-prodi dari backend (periode aktif):
+      // BA yang menunggu tahap ini tetap tampil walau tidak ada di daftar di atas.
+      const statusProdiList = Array.isArray(statusProdiRes?.data) ? statusProdiRes.data : []
+      statusProdiList.forEach((row) => {
+        const code = resolveProdiCode({ program_studi: row.program_studi })
+        if (!nextMap[code]) return
+        if (row.menunggu_saya && nextMap[code].status !== 'pending') {
+          nextMap[code].status = 'pending'
+          nextMap[code].activeDraftMeta = {
+            id: row.berita_acara_id,
+            status: row.status,
+            program_studi: row.program_studi,
+          }
+        } else if (!row.menunggu_saya && nextMap[code].status === 'unsubmitted') {
+          nextMap[code].status = 'approved'
         }
       })
 
@@ -1020,6 +1043,7 @@ export default function KadepBeritaAcaraPage() {
                           <div className="h-[680px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
                             {activePreviewHtml ? (
                               <iframe
+                                sandbox=""
                                 srcDoc={activePreviewHtml}
                                 title={`Pratinjau ${activeDraftDetail.periode} ${currentProdi.code}`}
                                 className="h-full w-full border-0"
@@ -1363,6 +1387,7 @@ export default function KadepBeritaAcaraPage() {
                   </div>
                 ) : historyPreviewHtml ? (
                   <iframe
+                    sandbox=""
                     srcDoc={historyPreviewHtml}
                     title={`Pratinjau ${previewHistoryDoc.periode} ${currentProdi.code}`}
                     className="h-full w-full border-0"

@@ -13,11 +13,13 @@ import {
   Menu,
   X,
   PenTool,
-  FileText
+  FileText,
+  Download,
+  Loader2
 } from 'lucide-react'
 
 import { getUser, saveUser, logout } from '../../services/auth'
-import { getMyProfile } from '../../services/approverService'
+import { getMyProfile, getPanduanList, downloadPanduan } from '../../services/approverService'
 import ugmLogo from '../../assets/ugm-logo.png'
 import persyaratanImage from '../../assets/persyaratan-yudisium.png'
 
@@ -286,6 +288,52 @@ export default function ApproverPanduanPage() {
       .catch(() => {})
   }, [])
 
+  // Panduan PDF dari super admin (kategori panduan_penggunaan).
+  // Kalau belum diunggah, tetap tampil gambar statis sebagai cadangan.
+  const [panduanDoc, setPanduanDoc] = useState(null)
+  const [pdfUrl, setPdfUrl] = useState('')
+  const [loadingPanduan, setLoadingPanduan] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    let objectUrl = ''
+
+    async function loadPanduan() {
+      try {
+        const res = await getPanduanList()
+        const list = Array.isArray(res?.data) ? res.data : []
+        const doc = list.find((d) => d.kategori === 'panduan_penggunaan') || list[0]
+        if (!doc || !active) return
+
+        const blob = await downloadPanduan(doc.id)
+        if (!active) return
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+        setPanduanDoc(doc)
+        setPdfUrl(objectUrl)
+      } catch {
+        // Gagal ambil dari server: biarkan gambar cadangan yang tampil
+      } finally {
+        if (active) setLoadingPanduan(false)
+      }
+    }
+
+    loadPanduan()
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [])
+
+  const handleDownload = () => {
+    if (!pdfUrl) return
+    const a = document.createElement('a')
+    a.href = pdfUrl
+    a.download = panduanDoc?.nama_file_asli || 'Panduan Penggunaan SIYUDIS.pdf'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+
   const zoomOut = () => setZoom((z) => Math.max(50, z - 10))
   const zoomIn = () => setZoom((z) => Math.min(200, z + 10))
 
@@ -296,6 +344,10 @@ export default function ApproverPanduanPage() {
   }
 
   const handlePrint = () => {
+    if (pdfUrl) {
+      window.open(pdfUrl, '_blank')
+      return
+    }
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
     printWindow.document.write(`
@@ -329,11 +381,22 @@ export default function ApproverPanduanPage() {
               <div className="flex items-center gap-2">
                 <FileText size={22} className="text-[#063E73] shrink-0" />
                 <h3 className="font-semibold text-gray-900 text-xs sm:text-base">
-                  Petunjuk Penggunaan SIYUDIS
+                  {panduanDoc?.judul || 'Petunjuk Penggunaan SIYUDIS'}
                 </h3>
               </div>
 
               <div className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-1 py-1 shadow-2xs">
+                {pdfUrl ? (
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 transition"
+                  title="Unduh PDF"
+                >
+                  <Download size={16} />
+                </button>
+                ) : (
+                <>
                 <button
                   type="button"
                   onClick={zoomOut}
@@ -351,6 +414,8 @@ export default function ApproverPanduanPage() {
                 >
                   <ZoomIn size={16} />
                 </button>
+                </>
+                )}
                 <span className="mx-1 h-5 w-px bg-gray-200" />
                 <button
                   type="button"
@@ -372,12 +437,24 @@ export default function ApproverPanduanPage() {
             </div>
 
             <div ref={viewerRef} className="overflow-auto bg-[#eef1f6] p-4 sm:p-6 min-h-[600px]">
-              <img
-                src={persyaratanImage}
-                alt="Petunjuk Penggunaan SIYUDIS DTEDI"
-                style={{ width: `${zoom}%` }}
-                className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
-              />
+              {loadingPanduan ? (
+                <div className="flex h-[560px] items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 size={18} className="animate-spin" /> Memuat panduan...
+                </div>
+              ) : pdfUrl ? (
+                <iframe
+                  src={pdfUrl}
+                  title={panduanDoc?.judul || 'Panduan Penggunaan SIYUDIS'}
+                  className="h-[75vh] min-h-[560px] w-full rounded-lg border-0 bg-white shadow-sm"
+                />
+              ) : (
+                <img
+                  src={persyaratanImage}
+                  alt="Petunjuk Penggunaan SIYUDIS DTEDI"
+                  style={{ width: `${zoom}%` }}
+                  className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
+                />
+              )}
             </div>
           </section>
         </div>

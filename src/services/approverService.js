@@ -1,41 +1,18 @@
-import { getToken } from './auth'
+import { apiRequest, errorMessage } from './api'
 
-const API_URL = import.meta.env.VITE_API_URL
-
+// Semua pemanggilan approver lewat apiRequest (api.js) supaya:
+// - 401 otomatis menghapus sesi dan mengarahkan ke halaman login
+// - error berbentuk ApiError (status, errors, data) yang konsisten
+// - pesan validasi 422 per field ikut tampil, bukan hanya `message`
 async function request(path, options = {}) {
-  const token = getToken()
-  const isFormData = options.body instanceof FormData
-
-  const headers = {
-    Accept: 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
-    ...options.headers,
-  }
-
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  })
-
-  if (options.responseType === 'blob') {
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}))
-      throw new Error(errData.message || 'Gagal mengunduh file PDF')
+  try {
+    return await apiRequest(path, options)
+  } catch (err) {
+    if (err && err.status === 422) {
+      err.message = errorMessage(err, err.message)
     }
-    return response.blob()
+    throw err
   }
-
-  const data = await response.json().catch(() => ({}))
-
-  if (!response.ok) {
-    const error = new Error(data.message || `Request gagal (${response.status})`)
-    error.status = response.status
-    error.errors = data.errors
-    throw error
-  }
-
-  return data
 }
 
 // =========================================================
@@ -48,12 +25,9 @@ export function getMyProfile() {
 export function updateMyProfile(payload) {
   if (payload instanceof FormData) {
     payload.append('_method', 'PUT')
-    return request('/profile', { method: 'POST', body: payload })
+    return request('/profile', { method: 'POST', formData: payload, timeoutMs: 60000 })
   }
-  return request('/profile', {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  })
+  return request('/profile', { method: 'PUT', body: payload })
 }
 
 export function getMySignature() {
@@ -66,10 +40,10 @@ export function saveMySignature(file, hasExisting = false) {
 
   if (hasExisting) {
     formData.append('_method', 'PUT')
-    return request('/signature/me', { method: 'POST', body: formData })
+    return request('/signature/me', { method: 'POST', formData, timeoutMs: 60000 })
   }
 
-  return request('/signature', { method: 'POST', body: formData })
+  return request('/signature', { method: 'POST', formData, timeoutMs: 60000 })
 }
 
 // =========================================================
@@ -84,16 +58,41 @@ export function getYudisiumEvents() {
 }
 
 // =========================================================
+// PANDUAN (dokumen dari super admin, kategori panduan_penggunaan)
+// =========================================================
+export function getPanduanList() {
+  return request('/panduan')
+}
+
+export function downloadPanduan(id) {
+  return request(`/panduan/${id}/unduh`, { responseType: 'blob', timeoutMs: 60000 })
+}
+
+// =========================================================
 // BERITA ACARA & APPROVAL (role: 'kaprodi' | 'kadep' | 'manit')
 // =========================================================
 export function getBeritaAcaraList(role, params = {}) {
-  const query = new URLSearchParams()
-  if (params.status) query.set('status', params.status)
-  if (params.page) query.set('page', params.page)
-  if (params.limit) query.set('limit', params.limit)
+  return request(`/${role}/berita-acara`, {
+    params: {
+      status: params.status,
+      page: params.page,
+      limit: params.limit,
+    },
+  })
+}
 
-  const qs = query.toString() ? `?${query.toString()}` : ''
-  return request(`/${role}/berita-acara${qs}`)
+// Status BA per prodi untuk periode aktif (atau ?yudisium_event_id=)
+export function getBeritaAcaraStatusProdi(role, params = {}) {
+  return request(`/${role}/berita-acara/status-prodi`, {
+    params: { yudisium_event_id: params.yudisiumEventId },
+  })
+}
+
+// Daftar mahasiswa dalam satu BA: nama, nomor_induk, predikat (bisa dicari dengan q)
+export function getBeritaAcaraMahasiswa(role, id, params = {}) {
+  return request(`/${role}/berita-acara/${id}/mahasiswa`, {
+    params: { q: params.q, page: params.page, limit: params.limit ?? 500 },
+  })
 }
 
 export function getBeritaAcaraDetail(role, id) {
@@ -101,17 +100,13 @@ export function getBeritaAcaraDetail(role, id) {
 }
 
 export function approveBeritaAcara(role, id) {
-  return request(`/${role}/berita-acara/${id}/approve`, {
-    method: 'PATCH',
-  })
+  return request(`/${role}/berita-acara/${id}/approve`, { method: 'PATCH' })
 }
 
 export function rejectBeritaAcara(role, id, catatanRevisiInternal) {
   return request(`/${role}/berita-acara/${id}/reject`, {
     method: 'PATCH',
-    body: JSON.stringify({
-      catatan_revisi_internal: catatanRevisiInternal,
-    }),
+    body: { catatan_revisi_internal: catatanRevisiInternal },
   })
 }
 
@@ -122,5 +117,6 @@ export function previewBeritaAcaraHtml(id) {
 export function exportBeritaAcaraPdf(id) {
   return request(`/berita-acara/${id}/export`, {
     responseType: 'blob',
+    timeoutMs: 60000,
   })
 }
