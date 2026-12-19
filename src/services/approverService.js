@@ -1,126 +1,192 @@
-import { getToken } from './auth'
+import { apiRequest, ApiError, unwrap, unwrapList } from './api'
 
-const API_URL = import.meta.env.VITE_API_URL
+const DEFAULT_TIMEOUT_MS = 20000
+const PDF_TIMEOUT_MS = 90000
+const UPLOAD_TIMEOUT_MS = 60000
+
+function unwrapObject(res) {
+  const payload = res?.data ?? res
+  if (payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) {
+    return payload.data
+  }
+  return payload
+}
+
+function assertRole(role) {
+  if (!role || !['kaprodi', 'kadep', 'manit'].includes(String(role).toLowerCase())) {
+    throw new ApiError('Role approver tidak valid.', 400)
+  }
+  return String(role).toLowerCase()
+}
+
+function assertId(id, label = 'ID') {
+  if (id === undefined || id === null || String(id).trim() === '') {
+    throw new ApiError(`${label} tidak valid.`, 400)
+  }
+}
 
 async function request(path, options = {}) {
-  const token = getToken()
-  const isFormData = options.body instanceof FormData
+  const {
+    method = 'GET',
+    body,
+    params,
+    formData,
+    responseType = 'json',
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    headers,
+    ...rest
+  } = options
 
-  const headers = {
-    Accept: 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
-    ...options.headers,
+  let normalizedBody = body
+  let normalizedFormData = formData
+
+  if (body instanceof FormData) {
+    normalizedFormData = body
+    normalizedBody = undefined
+  } else if (typeof body === 'string') {
+    try {
+      normalizedBody = JSON.parse(body)
+    } catch {
+      normalizedBody = body
+    }
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
+  return apiRequest(path, {
+    ...rest,
+    method,
+    body: normalizedBody,
+    formData: normalizedFormData,
+    params,
+    responseType,
+    timeoutMs,
     headers,
   })
-
-  if (options.responseType === 'blob') {
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}))
-      throw new Error(errData.message || 'Gagal mengunduh file PDF')
-    }
-    return response.blob()
-  }
-
-  const data = await response.json().catch(() => ({}))
-
-  if (!response.ok) {
-    const error = new Error(data.message || `Request gagal (${response.status})`)
-    error.status = response.status
-    error.errors = data.errors
-    throw error
-  }
-
-  return data
 }
 
 // =========================================================
 // PROFIL & E-SIGNATURE (Kaprodi / Kadep / Manit)
 // =========================================================
-export function getMyProfile() {
-  return request('/profile')
+export async function getMyProfile() {
+  const res = await request('/profile')
+  return unwrapObject(res)
 }
 
 export function updateMyProfile(payload) {
   if (payload instanceof FormData) {
-    payload.append('_method', 'PUT')
-    return request('/profile', { method: 'POST', body: payload })
+    if (!payload.has('_method')) {
+      payload.append('_method', 'PUT')
+    }
+    return request('/profile', {
+      method: 'POST',
+      body: payload,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    })
   }
   return request('/profile', {
     method: 'PUT',
-    body: JSON.stringify(payload),
+    body: payload ?? {},
   })
 }
 
-export function getMySignature() {
-  return request('/signature/me')
+export async function getMySignature() {
+  const res = await request('/signature/me')
+  return unwrapObject(res)
 }
 
 export function saveMySignature(file, hasExisting = false) {
+  if (!(file instanceof File) || file.size === 0) {
+    return Promise.reject(new ApiError('Berkas tanda tangan tidak valid atau kosong.', 400))
+  }
+
   const formData = new FormData()
-  formData.append('file', file)
+  formData.append('file', file, file.name)
 
   if (hasExisting) {
     formData.append('_method', 'PUT')
-    return request('/signature/me', { method: 'POST', body: formData })
+    return request('/signature/me', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    })
   }
 
-  return request('/signature', { method: 'POST', body: formData })
+  return request('/signature', {
+    method: 'POST',
+    body: formData,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+  })
 }
 
 // =========================================================
 // MASTER DATA
 // =========================================================
-export function getProgramStudiList() {
-  return request('/program-studi')
+export async function getProgramStudiList(params = {}) {
+  const res = await request('/program-studi', { params })
+  return unwrapList(res)
 }
 
-export function getYudisiumEvents() {
-  return request('/yudisium-events')
+export async function getYudisiumEvents(params = {}) {
+  const res = await request('/yudisium-events', { params })
+  return unwrapList(res)
 }
 
 // =========================================================
 // BERITA ACARA & APPROVAL (role: 'kaprodi' | 'kadep' | 'manit')
 // =========================================================
-export function getBeritaAcaraList(role, params = {}) {
-  const query = new URLSearchParams()
-  if (params.status) query.set('status', params.status)
-  if (params.page) query.set('page', params.page)
-  if (params.limit) query.set('limit', params.limit)
+export async function getBeritaAcaraList(role, params = {}) {
+  const validRole = assertRole(role)
+  const queryParams = {}
 
-  const qs = query.toString() ? `?${query.toString()}` : ''
-  return request(`/${role}/berita-acara${qs}`)
+  if (params.status) queryParams.status = params.status
+  if (params.page) queryParams.page = params.page
+  if (params.limit) queryParams.limit = params.limit
+  if (params.search) queryParams.search = params.search
+  if (params.periode) queryParams.periode = params.periode
+
+  const res = await request(`/${validRole}/berita-acara`, { params: queryParams })
+  return unwrapList(res)
 }
 
-export function getBeritaAcaraDetail(role, id) {
-  return request(`/${role}/berita-acara/${id}`)
+export async function getBeritaAcaraDetail(role, id) {
+  const validRole = assertRole(role)
+  assertId(id, 'ID Berita Acara')
+  const res = await request(`/${validRole}/berita-acara/${id}`)
+  return unwrapObject(res)
 }
 
-export function approveBeritaAcara(role, id) {
-  return request(`/${role}/berita-acara/${id}/approve`, {
+export function approveBeritaAcara(role, id, payload = undefined) {
+  const validRole = assertRole(role)
+  assertId(id, 'ID Berita Acara')
+  return request(`/${validRole}/berita-acara/${id}/approve`, {
     method: 'PATCH',
+    ...(payload !== undefined ? { body: payload } : {}),
+    timeoutMs: PDF_TIMEOUT_MS,
   })
 }
 
 export function rejectBeritaAcara(role, id, catatanRevisiInternal) {
-  return request(`/${role}/berita-acara/${id}/reject`, {
+  const validRole = assertRole(role)
+  assertId(id, 'ID Berita Acara')
+  return request(`/${validRole}/berita-acara/${id}/reject`, {
     method: 'PATCH',
-    body: JSON.stringify({
-      catatan_revisi_internal: catatanRevisiInternal,
-    }),
+    body: {
+      catatan_revisi_internal: catatanRevisiInternal ?? '',
+    },
   })
 }
 
-export function previewBeritaAcaraHtml(id) {
-  return request(`/berita-acara/${id}/preview`)
+export async function previewBeritaAcaraHtml(id, options = {}) {
+  assertId(id, 'ID Berita Acara')
+  const res = await request(`/berita-acara/${id}/preview`, {
+    timeoutMs: options.timeoutMs ?? UPLOAD_TIMEOUT_MS,
+  })
+  return unwrap(res)
 }
 
-export function exportBeritaAcaraPdf(id) {
+export function exportBeritaAcaraPdf(id, options = {}) {
+  assertId(id, 'ID Berita Acara')
   return request(`/berita-acara/${id}/export`, {
     responseType: 'blob',
+    timeoutMs: options.timeoutMs ?? PDF_TIMEOUT_MS,
   })
 }

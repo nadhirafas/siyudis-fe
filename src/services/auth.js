@@ -1,3 +1,5 @@
+import { apiRequest } from './api'
+
 const API_URL = import.meta.env.VITE_API_URL
 const MULTI_ROLE_ALLOWED = new Set(['super_admin', 'staf_akademik'])
 
@@ -83,19 +85,11 @@ export async function refreshMe() {
   const token = getToken()
   if (!token) return null
 
-  const response = await fetch(`${API_URL}/me`, {
+  const data = await apiRequest('/me', {
     method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    skipAuthRedirect: true,
   })
 
-  if (!response.ok) {
-    throw new Error('Gagal memuat ulang data pengguna')
-  }
-
-  const data = await response.json()
   const freshUser = data?.user ?? data?.data ?? data
   if (freshUser && typeof freshUser === 'object') {
     saveUser(freshUser)
@@ -218,9 +212,9 @@ export async function logout() {
   const token = getToken()
   try {
     if (token) {
-      await fetch(`${API_URL}/auth/logout`, {
+      await apiRequest('/auth/logout', {
         method: 'POST',
-        headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        skipAuthRedirect: true,
       })
     }
   } catch {

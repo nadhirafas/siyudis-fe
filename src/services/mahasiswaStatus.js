@@ -569,6 +569,72 @@ export function normalizeActiveForm(data) {
   }
 }
 
+function extractRevisionNote(d = {}) {
+  if (!d || typeof d !== 'object') return ''
+
+  const directCandidates = [
+    d.catatan_koreksi_mahasiswa,
+    d.catatan_revisi,
+    d.catatan_revisi_mahasiswa,
+    d.catatan_pengembalian,
+    d.catatan_admin,
+    d.catatan_staf,
+    d.catatan_verifikasi,
+    d.catatan_penolakan,
+    d.alasan_revisi,
+    d.alasan_pengembalian,
+    d.alasan_penolakan,
+    d.keterangan_revisi,
+    d.keterangan_pengembalian,
+    d.catatan,
+    d.revision_note,
+    d.revision_notes,
+    d.return_note,
+    d.reject_reason,
+    d.reason,
+    d.note,
+    d.notes,
+    d.komentar,
+    d.message,
+  ]
+
+  for (const val of directCandidates) {
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim()
+    }
+  }
+
+  const nestedSources = [
+    d.verifikasi,
+    d.latest_verifikasi,
+    d.last_log,
+    ...(Array.isArray(d.riwayat_status) ? [...d.riwayat_status].reverse() : []),
+    ...(Array.isArray(d.logs) ? [...d.logs].reverse() : []),
+    ...(Array.isArray(d.histories) ? [...d.histories].reverse() : []),
+    ...(Array.isArray(d.verifikasi_logs) ? [...d.verifikasi_logs].reverse() : []),
+  ]
+
+  for (const item of nestedSources) {
+    if (!item || typeof item !== 'object') continue
+    const nestedNote =
+      item.catatan_koreksi_mahasiswa ??
+      item.catatan_revisi ??
+      item.catatan_pengembalian ??
+      item.catatan ??
+      item.alasan ??
+      item.keterangan ??
+      item.note ??
+      item.notes ??
+      item.komentar ??
+      ''
+    if (typeof nestedNote === 'string' && nestedNote.trim()) {
+      return nestedNote.trim()
+    }
+  }
+
+  return ''
+}
+
 export function normalizeMyPengajuan(data) {
   const d = data && typeof data === 'object' ? data.pengajuan ?? data : null
   if (!d || (d.id === undefined && d.pengajuan_id === undefined && !d.status)) return null
@@ -611,6 +677,7 @@ export function normalizeMyPengajuan(data) {
 
   const baRaw = d.berita_acara ?? null
   const ba = Array.isArray(baRaw) ? baRaw[baRaw.length - 1] ?? null : baRaw
+  const tracker = d.tracker && typeof d.tracker === 'object' ? d.tracker : null
 
   return {
     raw: d,
@@ -623,8 +690,11 @@ export function normalizeMyPengajuan(data) {
     catatan: extractRevisionNote(d),
     fieldValues,
     dataBeritaAcara: d.data_berita_acara ?? null,
+    beritaAcara: ba,
     beritaAcaraId: d.berita_acara_id ?? ba?.id ?? null,
     beritaAcaraStatus: ba?.status ?? d.berita_acara_status ?? null,
+    tracker,
+    tahapAktif: tracker?.tahap_aktif ?? null,
   }
 }
 
@@ -641,33 +711,43 @@ export function formatSuspensionDate(date) {
   }
 }
 
-export function getSuspensionInfo(user = null, pengajuan = null) {
+export function getSuspensionInfo(_user = null, pengajuan = null, dashboard = null) {
   const raw = pengajuan?.raw ?? pengajuan ?? {}
-  const u = user ?? {}
-  const baData = raw?.data_berita_acara ?? pengajuan?.dataBeritaAcara ?? {}
+  const dash =
+    dashboard?.data && typeof dashboard.data === 'object' && !Array.isArray(dashboard.data)
+      ? dashboard.data
+      : dashboard ?? {}
+  const skorsing = dash?.skorsing && typeof dash.skorsing === 'object' ? dash.skorsing : null
+  const tracker = dash?.tracker && typeof dash.tracker === 'object' ? dash.tracker : {}
+  const flagsList = Array.isArray(tracker?.flags) ? tracker.flags : []
+
+  const hasSkorsingFlag = flagsList.some((f) => String(f).toLowerCase() === 'skorsing')
+  const statusIsSkorsing =
+    String(pengajuan?.status ?? raw?.status ?? '').toLowerCase() === 'skorsing'
+  const sudahBerakhir = Boolean(skorsing?.sudah_berakhir)
+  const skorsingActive = Boolean(skorsing && !sudahBerakhir)
 
   const isSuspended = Boolean(
-    u?.is_active === false ||
-      u?.is_active === 0 ||
-      raw?.is_suspended === true ||
-      raw?.is_skorsing === true ||
-      baData?.is_skorsing === true
+    skorsingActive || (hasSkorsingFlag && !sudahBerakhir) || (statusIsSkorsing && !sudahBerakhir)
   )
+  const canReapply =
+    typeof dash?.bisa_mengajukan === 'boolean' ? dash.bisa_mengajukan : !isSuspended
 
-  const hasSubmission = Boolean(
-    pengajuan && (pengajuan.id || raw.id || pengajuan.status)
-  )
-
-  const endDate = raw?.skorsing_selesai_at ?? u?.skorsing_selesai_at ?? null
+  const hasSubmission = Boolean(pengajuan && (pengajuan.id || raw.id || pengajuan.status))
+  const endDate = skorsing?.tanggal_berakhir ?? null
 
   return {
     isSuspended,
+    canReapply,
     hasSubmission,
     endDate,
     endDateFormatted: formatSuspensionDate(endDate),
-    durasi: raw?.durasi_skorsing ?? '',
+    durasi: '',
     periode: pengajuan?.event?.periode ?? '',
-    alasan: raw?.catatan_revisi_internal ?? raw?.alasan_skorsing ?? '',
+    alasan: skorsing?.alasan ?? '',
+    keterangan: tracker?.keterangan ?? '',
+    sudahBerakhir,
+    flags: flagsList,
   }
 }
 
@@ -675,26 +755,151 @@ const AFTER_STAFF = [
   'student_revision_requested',
   'waiting_student_confirmation',
   'confirmed_by_student',
+  'draft_verified',
   'final_checked_akademik',
+  'waiting_kaprodi',
+  'menunggu_kaprodi',
+  'menunggu_validasi_kaprodi',
+  'approved_kaprodi',
+  'kaprodi_approved',
+  'waiting_manit',
+  'menunggu_manit',
+  'signed_manit',
+  'approved_manit',
+  'waiting_kadep',
+  'menunggu_kadep',
+  'signed_kadep',
+  'approved_kadep',
   'completed',
+  'published',
+  'terbit',
 ]
-const AFTER_STUDENT = ['confirmed_by_student', 'completed']
+
+const AFTER_STUDENT = [
+  'confirmed_by_student',
+  'draft_verified',
+  'waiting_kaprodi',
+  'menunggu_kaprodi',
+  'menunggu_validasi_kaprodi',
+  'approved_kaprodi',
+  'kaprodi_approved',
+  'waiting_manit',
+  'menunggu_manit',
+  'signed_manit',
+  'approved_manit',
+  'waiting_kadep',
+  'menunggu_kadep',
+  'signed_kadep',
+  'approved_kadep',
+  'completed',
+  'published',
+  'terbit',
+]
 
 function flags(p) {
-  const s = p?.status
-  const ba = p?.beritaAcaraStatus
-  const completed = s === 'completed' || ba === 'completed'
-  const approvedKaprodi = completed || ba === 'approved_kaprodi'
-  const inBA = Boolean(p?.beritaAcaraId) || ba === 'diajukan'
-  const staffVerified = AFTER_STAFF.includes(s) || approvedKaprodi || inBA
-  const studentConfirmed = AFTER_STUDENT.includes(s) || approvedKaprodi
+  const raw = p?.raw && typeof p.raw === 'object' ? p.raw : {}
+  const s = String(p?.status || raw?.status || raw?.status_pengajuan || '').toLowerCase()
+  const ba =
+    p?.beritaAcara && typeof p.beritaAcara === 'object'
+      ? p.beritaAcara
+      : raw?.berita_acara && typeof raw.berita_acara === 'object'
+        ? raw.berita_acara
+        : {}
+  const baStatus = String(
+    p?.beritaAcaraStatus || ba?.status || ba?.status_berita_acara || ''
+  ).toLowerCase()
+
+  const kadepSigned = Boolean(
+    raw?.kadep_signed_at ||
+      raw?.kadep_approved_at ||
+      ba?.kadep_signed_at ||
+      ba?.kadep_approved_at ||
+      ba?.tte_kadep_at ||
+      ['signed_kadep', 'approved_kadep', 'published', 'issued', 'terbit'].includes(baStatus) ||
+      ['signed_kadep', 'approved_kadep'].includes(s)
+  )
+
+  const completed =
+    s === 'completed' ||
+    s === 'published' ||
+    s === 'terbit' ||
+    baStatus === 'completed' ||
+    baStatus === 'published' ||
+    baStatus === 'terbit' ||
+    kadepSigned
+
+  const manitSigned = Boolean(
+    completed ||
+      raw?.manit_signed_at ||
+      raw?.manit_approved_at ||
+      ba?.manit_signed_at ||
+      ba?.manit_approved_at ||
+      ba?.tte_manit_at ||
+      ['signed_manit', 'approved_manit', 'waiting_kadep', 'menunggu_kadep'].includes(baStatus) ||
+      ['waiting_kadep', 'menunggu_kadep', 'signed_manit', 'approved_manit'].includes(s)
+  )
+
+  const approvedKaprodi = Boolean(
+    manitSigned ||
+      raw?.kaprodi_approved_at ||
+      raw?.kaprodi_validated_at ||
+      raw?.is_kaprodi_approved === true ||
+      ba?.kaprodi_approved_at ||
+      ba?.kaprodi_validated_at ||
+      ba?.is_kaprodi_approved === true ||
+      [
+        'approved_kaprodi',
+        'kaprodi_approved',
+        'waiting_manit',
+        'menunggu_manit',
+      ].includes(baStatus) ||
+      ['approved_kaprodi', 'kaprodi_approved', 'waiting_manit', 'menunggu_manit'].includes(s)
+  )
+
+  const studentConfirmed = Boolean(
+    approvedKaprodi ||
+      raw?.student_confirmed_at ||
+      raw?.confirmed_by_student_at ||
+      raw?.draft_confirmed_at ||
+      raw?.verified_draft_at ||
+      ba?.student_confirmed_at ||
+      ba?.confirmed_by_student_at ||
+      ba?.draft_confirmed_at ||
+      AFTER_STUDENT.includes(s) ||
+      [
+        'confirmed_by_student',
+        'draft_verified',
+        'waiting_kaprodi',
+        'menunggu_kaprodi',
+        'menunggu_validasi_kaprodi',
+      ].includes(baStatus)
+  )
+
+  const inBA = Boolean(
+    studentConfirmed ||
+      p?.beritaAcaraId ||
+      raw?.berita_acara_id ||
+      ['diajukan', 'draft', 'waiting_student_confirmation'].includes(baStatus)
+  )
+
+  const staffVerified = AFTER_STAFF.includes(s) || approvedKaprodi || studentConfirmed || inBA
   const draftAvailable =
     s === 'waiting_student_confirmation' ||
     s === 'final_checked_akademik' ||
     studentConfirmed ||
     Boolean(p?.dataBeritaAcara) ||
     inBA
-  return { completed, approvedKaprodi, inBA, staffVerified, studentConfirmed, draftAvailable }
+
+  return {
+    completed,
+    approvedKaprodi,
+    manitSigned,
+    kadepSigned,
+    inBA,
+    staffVerified,
+    studentConfirmed,
+    draftAvailable,
+  }
 }
 
 export function buildYudisiumStatus(p) {
@@ -722,36 +927,102 @@ export function buildYudisiumStatus(p) {
   }
 }
 
-export function trackingState(p, user = null) {
-  const susp = getSuspensionInfo(user, p)
+export function trackingState(p, user = null, dashboard = null) {
+  const susp = getSuspensionInfo(user, p, dashboard)
   if (susp.isSuspended) {
     return {
       step: 0,
       mode: 'skorsing',
       canEdit: false,
+      canReapply: susp.canReapply,
     }
   }
-  if (!p) return { step: 0, mode: 'normal', canEdit: false }
+  if (!p) return { step: 0, mode: 'normal', canEdit: false, canReapply: true }
+
+  const raw = p?.raw && typeof p.raw === 'object' ? p.raw : {}
+  const s = String(p.status || raw?.status || raw?.status_pengajuan || '').toLowerCase()
+  const trackerStep = Number(
+    p?.tracker?.tahap_aktif ?? raw?.tracker?.tahap_aktif ?? p?.tahapAktif ?? 0
+  )
+
+  if (s === 'student_revision_requested') {
+    return { step: trackerStep || 3, mode: 'revisi', canEdit: false, canReapply: false }
+  }
+
+  if (Number.isFinite(trackerStep) && trackerStep >= 1 && trackerStep <= 7) {
+    return {
+      step: trackerStep,
+      mode: trackerStep === 7 ? 'disetujui' : 'normal',
+      canEdit: false,
+      canReapply: false,
+    }
+  }
+
   const f = flags(p)
-  const s = p.status
-  if (f.completed) return { step: 7, mode: 'disetujui', canEdit: false }
-  if (f.approvedKaprodi) return { step: 5, mode: 'normal', canEdit: false }
-  if (f.inBA || s === 'confirmed_by_student') {
-    return { step: 4, mode: 'normal', canEdit: false }
+  if (f.completed) return { step: 7, mode: 'disetujui', canEdit: false, canReapply: false }
+  if (f.manitSigned) return { step: 6, mode: 'normal', canEdit: false, canReapply: false }
+  if (f.approvedKaprodi) return { step: 5, mode: 'normal', canEdit: false, canReapply: false }
+  if (
+    f.studentConfirmed ||
+    s === 'confirmed_by_student' ||
+    s === 'draft_verified' ||
+    s === 'waiting_kaprodi' ||
+    s === 'menunggu_kaprodi' ||
+    s === 'menunggu_validasi_kaprodi'
+  ) {
+    return { step: 4, mode: 'normal', canEdit: false, canReapply: false }
   }
-  if (s === 'student_revision_requested') return { step: 3, mode: 'revisi', canEdit: false }
   if (s === 'waiting_student_confirmation' || s === 'final_checked_akademik') {
-    return { step: 3, mode: 'normal', canEdit: false }
+    return { step: 3, mode: 'normal', canEdit: false, canReapply: false }
   }
-  return { step: 2, mode: 'normal', canEdit: s === 'submitted' }
+  return { step: 2, mode: 'normal', canEdit: s === 'submitted', canReapply: false }
 }
 
 export function trackingDates(p) {
-  return { 1: p?.submittedAt ? formatDate(p.submittedAt) : '' }
+  const raw = p?.raw && typeof p.raw === 'object' ? p.raw : {}
+  const ba =
+    p?.beritaAcara && typeof p.beritaAcara === 'object'
+      ? p.beritaAcara
+      : raw?.berita_acara && typeof raw.berita_acara === 'object'
+        ? raw.berita_acara
+        : {}
+
+  const toFormatted = (val) => (val ? formatDate(val) || String(val) : '')
+
+  return {
+    1: toFormatted(p?.submittedAt || raw?.submitted_at || raw?.created_at),
+    2: toFormatted(raw?.verified_at || raw?.staff_verified_at),
+    3: toFormatted(
+      raw?.student_confirmed_at ||
+        raw?.confirmed_by_student_at ||
+        raw?.draft_confirmed_at ||
+        ba?.student_confirmed_at ||
+        ba?.confirmed_by_student_at
+    ),
+    4: toFormatted(
+      raw?.kaprodi_approved_at ||
+        raw?.kaprodi_validated_at ||
+        ba?.kaprodi_approved_at ||
+        ba?.kaprodi_validated_at
+    ),
+    5: toFormatted(
+      raw?.manit_signed_at ||
+        raw?.manit_approved_at ||
+        ba?.manit_signed_at ||
+        ba?.manit_approved_at
+    ),
+    6: toFormatted(
+      raw?.kadep_signed_at ||
+        raw?.kadep_approved_at ||
+        ba?.kadep_signed_at ||
+        ba?.kadep_approved_at
+    ),
+    7: toFormatted(ba?.issued_at || ba?.published_at),
+  }
 }
 
-export function beritaAcaraViewState(p, user = null) {
-  const susp = getSuspensionInfo(user, p)
+export function beritaAcaraViewState(p, user = null, dashboard = null) {
+  const susp = getSuspensionInfo(user, p, dashboard)
   if (susp.isSuspended) {
     return susp.hasSubmission ? 'SUSPENDED_SUBMITTED' : 'SUSPENDED_EMPTY'
   }
@@ -839,70 +1110,4 @@ export function formatBytes(bytes) {
   const n = Number(bytes)
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${Math.max(1, Math.round(n / 1024))} KB`
-}
-
-function extractRevisionNote(d = {}) {
-  if (!d || typeof d !== 'object') return ''
-
-  const directCandidates = [
-    d.catatan_koreksi_mahasiswa,
-    d.catatan_revisi,
-    d.catatan_revisi_mahasiswa,
-    d.catatan_pengembalian,
-    d.catatan_admin,
-    d.catatan_staf,
-    d.catatan_verifikasi,
-    d.catatan_penolakan,
-    d.alasan_revisi,
-    d.alasan_pengembalian,
-    d.alasan_penolakan,
-    d.keterangan_revisi,
-    d.keterangan_pengembalian,
-    d.catatan,
-    d.revision_note,
-    d.revision_notes,
-    d.return_note,
-    d.reject_reason,
-    d.reason,
-    d.note,
-    d.notes,
-    d.komentar,
-    d.message,
-  ]
-
-  for (const val of directCandidates) {
-    if (typeof val === 'string' && val.trim()) {
-      return val.trim()
-    }
-  }
-
-  const nestedSources = [
-    d.verifikasi,
-    d.latest_verifikasi,
-    d.last_log,
-    ...(Array.isArray(d.riwayat_status) ? [...d.riwayat_status].reverse() : []),
-    ...(Array.isArray(d.logs) ? [...d.logs].reverse() : []),
-    ...(Array.isArray(d.histories) ? [...d.histories].reverse() : []),
-    ...(Array.isArray(d.verifikasi_logs) ? [...d.verifikasi_logs].reverse() : []),
-  ]
-
-  for (const item of nestedSources) {
-    if (!item || typeof item !== 'object') continue
-    const nestedNote =
-      item.catatan_koreksi_mahasiswa ??
-      item.catatan_revisi ??
-      item.catatan_pengembalian ??
-      item.catatan ??
-      item.alasan ??
-      item.keterangan ??
-      item.note ??
-      item.notes ??
-      item.komentar ??
-      ''
-    if (typeof nestedNote === 'string' && nestedNote.trim()) {
-      return nestedNote.trim()
-    }
-  }
-
-  return ''
 }

@@ -1,4 +1,4 @@
-import { Component, useState, useEffect, useCallback, useMemo } from 'react'
+import { Component, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   MessageSquareWarning,
@@ -30,61 +30,9 @@ import {
 } from '../../services/riwayat'
 
 const PAGE_SIZE = 10
-const SKORSING_META_STORAGE_KEY = 'siyudis_skorsing_meta_v1'
-
-const LIST_ENDPOINTS = [
-  '/admin/riwayat',
-  '/super-admin/riwayat',
-  '/riwayat',
-  '/riwayat-perubahan',
-]
-
-const SUMMARY_ENDPOINTS = [
-  '/admin/riwayat/ringkasan',
-  '/super-admin/riwayat/ringkasan',
-  '/riwayat/ringkasan',
-]
-
-const FALLBACK_SKORSING_DEMO = [
-  {
-    id: 'demo-dimas-1',
-    isDemo: true,
-    name: 'Dimas Bagus Saputra',
-    nim: '22/506015/SV/22054',
-    prodi: 'TRPL',
-    statusLabel: 'Diskors 4 Bulan (s.d. 3 Maret 2027)',
-    durationValue: 4,
-    durationUnit: 'Bulan',
-    startDate: '2026-11-03',
-    endDate: '2027-03-03',
-    reason: 'Sanksi skorsing akademik berdasarkan catatan pengembalian Kepala Departemen.',
-    active: true,
-  },
-]
-
-function readSkorsingMetaMap() {
-  try {
-    const raw = localStorage.getItem(SKORSING_META_STORAGE_KEY)
-    const parsed = raw ? JSON.parse(raw) : {}
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function writeSkorsingMeta(userId, meta) {
-  try {
-    const map = readSkorsingMetaMap()
-    if (meta === null) {
-      delete map[String(userId)]
-    } else {
-      map[String(userId)] = meta
-    }
-    localStorage.setItem(SKORSING_META_STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // ignore storage quota errors
-  }
-}
+const LIST_ENDPOINT = '/admin/riwayat'
+const SUMMARY_ENDPOINT = '/admin/riwayat/ringkasan'
+const USERS_ENDPOINT = '/admin/users'
 
 class PageErrorBoundary extends Component {
   constructor(props) {
@@ -99,8 +47,8 @@ class PageErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <div className="m-6 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-800 space-y-3">
-          <p className="font-bold text-sm">Terjadi kesalahan saat menampilkan halaman riwayat.</p>
+        <div className="m-6 space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-800">
+          <p className="text-sm font-bold">Terjadi kesalahan saat menampilkan halaman riwayat.</p>
           <p className="font-mono text-[11px] text-rose-700">
             {String(this.state.error?.message || this.state.error)}
           </p>
@@ -116,23 +64,6 @@ class PageErrorBoundary extends Component {
     }
     return this.props.children
   }
-}
-
-async function fetchFirstAvailable(endpoints, params = {}) {
-  let lastError = null
-  for (const ep of endpoints) {
-    try {
-      const data = await api.get(ep, { params })
-      return { ok: true, data, endpoint: ep, error: null }
-    } catch (err) {
-      lastError = err
-      const status = err?.status ?? err?.response?.status
-      if (status === 401 || status === 403) {
-        return { ok: false, data: null, endpoint: ep, error: err }
-      }
-    }
-  }
-  return { ok: false, data: null, endpoint: null, error: lastError }
 }
 
 // ==========================================
@@ -160,7 +91,7 @@ function ProfileAvatar({ photo, name = '', size = 'normal' }) {
   return (
     <div
       className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
-        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 text-sm sm:h-10 sm:w-10'
       }`}
     >
       {initial}
@@ -170,10 +101,10 @@ function ProfileAvatar({ photo, name = '', size = 'normal' }) {
 
 function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
   return (
-    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
-      <div className="flex flex-col items-center px-5 pt-6 pb-5">
+    <div className="absolute right-0 top-[56px] z-50 w-[300px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)] sm:top-[65px] sm:w-[340px]">
+      <div className="flex flex-col items-center px-5 pb-5 pt-6">
         <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
-        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+        <p className="mt-4 max-w-[260px] truncate text-center text-[17px] font-extrabold text-[#111827] sm:max-w-[290px] sm:text-[18px]">
           {displayName}
         </p>
       </div>
@@ -231,6 +162,7 @@ const ROLE_STYLE = {
 const TYPE_STYLE = {
   'Pengajuan Revisi': 'bg-[#FFF8E1] text-[#B45309] border-[#FDE68A]',
   Dikembalikan: 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]',
+  Skorsing: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FCA5A5]',
   'Perubahan Data & Berkas': 'bg-[#EEF4FF] text-[#1D4ED8] border-[#BFDBFE]',
   'Pengesahan Berita Acara': 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
 }
@@ -347,6 +279,7 @@ function formatDetailValue(val) {
 
 function mapKategoriType(rawType = '') {
   const s = extractRoleLabel(rawType).toLowerCase()
+  if (s.includes('skorsing')) return 'Skorsing'
   if (s.includes('revisi')) return 'Pengajuan Revisi'
   if (s.includes('kembali') || s.includes('tolak') || s.includes('reject')) return 'Dikembalikan'
   if (s.includes('sah') || s.includes('approve') || s.includes('setuju') || s.includes('ttd')) {
@@ -360,7 +293,6 @@ function mapModulName(rawModule = '') {
   if (!raw) return 'Riwayat Sistem'
   const lower = raw.toLowerCase()
 
-  // Cocokkan langsung jika sudah sama dengan salah satu MODULES dari service
   const exactMatch = (Array.isArray(MODULES) ? MODULES : []).find(
     (m) => extractRoleLabel(m).toLowerCase() === lower
   )
@@ -370,13 +302,17 @@ function mapModulName(rawModule = '') {
   if (lower.includes('berita_acara') || lower.includes('berita acara')) return 'Berita Acara'
   if (lower.includes('form') && lower.includes('pengajuan')) return 'Form Pengajuan'
   if (lower.includes('pengajuan')) return 'Pengajuan Yudisium'
-  if (lower.includes('role') || lower.includes('user') || lower.includes('pengguna') || lower.includes('akses')) {
+  if (
+    lower.includes('role') ||
+    lower.includes('user') ||
+    lower.includes('pengguna') ||
+    lower.includes('akses')
+  ) {
     return 'Manajemen Role'
   }
   if (lower.includes('panduan') || lower.includes('dokumen')) return 'Panduan & Dokumen'
   if (lower.includes('event') || lower.includes('periode')) return 'Periode Yudisium'
 
-  // Bersihkan namespace Laravel (mis. App\Models\PengajuanYudisium -> Pengajuan Yudisium)
   const cleaned = raw.split('\\').pop().replace(/[_-]+/g, ' ').trim()
   return cleaned || 'Riwayat Sistem'
 }
@@ -420,7 +356,12 @@ function normalizeRiwayatRow(raw) {
     raw.nilai_lama ??
     (details.length > 0
       ? details
-          .map((d) => `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(d.nilai_lama ?? d.before)}`)
+          .map(
+            (d) =>
+              `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(
+                d.nilai_lama ?? d.before
+              )}`
+          )
           .join('\n')
       : 'Tidak ada data kondisi sebelumnya yang tercatat.')
 
@@ -432,7 +373,12 @@ function normalizeRiwayatRow(raw) {
     raw.keterangan ??
     (details.length > 0
       ? details
-          .map((d) => `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(d.nilai_baru ?? d.after)}`)
+          .map(
+            (d) =>
+              `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(
+                d.nilai_baru ?? d.after
+              )}`
+          )
           .join('\n')
       : raw.deskripsi || '-')
 
@@ -458,8 +404,7 @@ function normalizeRiwayatRow(raw) {
     title:
       extractRoleLabel(raw.judul || raw.title || raw.aksi || raw.action || mappedType) ||
       mappedType,
-    subtitle:
-      extractRoleLabel(raw.sub_judul || raw.subtitle || mappedModule) || '-',
+    subtitle: extractRoleLabel(raw.sub_judul || raw.subtitle || mappedModule) || '-',
     before: formatDetailValue(beforeText),
     after: formatDetailValue(afterText),
     details,
@@ -487,22 +432,25 @@ function extractRiwayatCollection(payload) {
   return { items: [], total: 0, lastPage: 1, currentPage: 1 }
 }
 
-function normalizeSuspendedMahasiswa(rawUser, metaMap = {}) {
+function normalizeSuspendedMahasiswa(rawUser) {
   if (!rawUser || typeof rawUser !== 'object') return null
-  const saved = metaMap[String(rawUser.id)] || {}
   const prodiObj = rawUser.program_studi || rawUser.programStudi || rawUser.prodi || {}
   const prodiName =
-    extractRoleLabel(prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj) || '-'
+    extractRoleLabel(
+      prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj
+    ) || '-'
 
-  const startDate = saved.startDate || toInputDate(rawUser.updated_at ? new Date(rawUser.updated_at) : new Date())
-  const durationValue = saved.durationValue || 4
-  const durationUnit = saved.durationUnit || 'Bulan'
-  const endDate = saved.endDate || computeEndDate(startDate, durationValue, durationUnit)
+  const startSource =
+    rawUser.skorsing_mulai || rawUser.tanggal_mulai_skorsing || rawUser.updated_at
+  const startDate = toInputDate(startSource ? new Date(startSource) : new Date())
+  const durationValue = Number(rawUser.durasi_skorsing ?? rawUser.skorsing_durasi ?? 4) || 4
+  const durationUnit = extractRoleLabel(rawUser.satuan_skorsing || rawUser.skorsing_satuan || 'Bulan')
+  const rawEndDate = rawUser.skorsing_berakhir || rawUser.tanggal_berakhir_skorsing || ''
+  const endDate = rawEndDate ? toInputDate(new Date(rawEndDate)) : ''
   const isSuspended = rawUser.is_active === false || rawUser.is_active === 0
 
   return {
     id: rawUser.id,
-    isDemo: false,
     name: extractRoleLabel(rawUser.nama || rawUser.name || 'Mahasiswa'),
     nim: extractRoleLabel(rawUser.nomor_induk || rawUser.nim || rawUser.email || '-'),
     prodi: prodiName,
@@ -511,14 +459,14 @@ function normalizeSuspendedMahasiswa(rawUser, metaMap = {}) {
     startDate,
     endDate,
     reason:
-      saved.reason ||
+      extractRoleLabel(rawUser.alasan_skorsing || rawUser.catatan_skorsing) ||
       'Akun mahasiswa dinonaktifkan / dalam masa skorsing berdasarkan keputusan departemen.',
     active: isSuspended,
     statusLabel: isSuspended
-      ? saved.endDate
-        ? `Diskors ${durationValue} ${durationUnit} (s.d. ${formatDisplayDate(endDate)})`
+      ? endDate
+        ? `Diskors s.d. ${formatDisplayDate(endDate)}`
         : 'Akun Nonaktif / Diskors'
-      : 'Skorsing Dicabut (Aktif)',
+      : 'Aktif',
   }
 }
 
@@ -531,29 +479,20 @@ function applyRiwayatFilter(list, { role, module, type, query }) {
   const q = String(query || '').trim().toLowerCase()
 
   return safeList.filter((item) => {
-    // 1. Filter Role
     if (!isAllRole) {
       const itemRoles = Array.isArray(item.roles) ? item.roles.map(normalizeRoleName) : []
-      const roleMatched = itemRoles.some(
-        (r) => r.toLowerCase() === targetRole.toLowerCase()
-      )
+      const roleMatched = itemRoles.some((r) => r.toLowerCase() === targetRole.toLowerCase())
       if (!roleMatched) return false
     }
 
-    // 2. Filter Modul (cocok persis atau substring)
     if (targetModule) {
       const mod = String(item.module || '').toLowerCase()
       const rawMod = String(item.rawModule || '').toLowerCase()
-      if (
-        mod !== targetModule &&
-        !mod.includes(targetModule) &&
-        !rawMod.includes(targetModule)
-      ) {
+      if (mod !== targetModule && !mod.includes(targetModule) && !rawMod.includes(targetModule)) {
         return false
       }
     }
 
-    // 3. Filter Jenis Perubahan
     if (targetType) {
       const itemType = String(item.type || '').toLowerCase()
       const itemStatus = String(item.statusLabel || '').toLowerCase()
@@ -566,7 +505,6 @@ function applyRiwayatFilter(list, { role, module, type, query }) {
       }
     }
 
-    // 4. Filter Pencarian Teks Bebas
     if (q) {
       const haystack = [
         item.actor,
@@ -636,8 +574,21 @@ const STAT_CARDS = [
 function DetailModal({ entry, loadingDetail, detailError, onClose }) {
   const safeRoles = Array.isArray(entry.roles) ? entry.roles.map(extractRoleLabel) : []
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+    >
       <div className="max-h-[92vh] w-full max-w-[880px] overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-200 px-7 py-5">
           <div>
@@ -670,14 +621,18 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
 
           <div className="grid grid-cols-1 gap-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm md:grid-cols-2">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Dilakukan Oleh</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Dilakukan Oleh
+              </p>
               <div className="mt-3 flex items-center gap-4">
                 <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#E0ECFB] text-lg font-bold text-[#0B3A68]">
                   {initials(entry.actor)}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-lg font-bold text-slate-900">{entry.actor}</p>
-                  {entry.actorMeta && <p className="truncate text-xs text-slate-400">{entry.actorMeta}</p>}
+                  {entry.actorMeta && (
+                    <p className="truncate text-xs text-slate-400">{entry.actorMeta}</p>
+                  )}
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {safeRoles.map((r, i) => (
                       <RoleChip key={`${r}-${i}`} role={r} />
@@ -687,7 +642,9 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
               </div>
             </div>
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Kategori dan Modul</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Kategori dan Modul
+              </p>
               <p className="mt-3 text-lg font-bold text-slate-900">{entry.title}</p>
               <p className="mt-1 text-xs text-slate-500">{entry.subtitle}</p>
               <div className="mt-2">
@@ -700,12 +657,20 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
             <h4 className="text-sm font-bold text-slate-900">Perbandingan Data / Catatan:</h4>
             <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="min-h-[130px] rounded-2xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Kondisi Sebelumnya</p>
-                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{entry.before}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Kondisi Sebelumnya
+                </p>
+                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">
+                  {entry.before}
+                </p>
               </div>
               <div className="min-h-[130px] rounded-2xl border border-blue-200 bg-[#EFF6FF] p-5">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#0B3A68]">Kondisi Sesudah / Catatan</p>
-                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{entry.after}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#0B3A68]">
+                  Kondisi Sesudah / Catatan
+                </p>
+                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">
+                  {entry.after}
+                </p>
               </div>
             </div>
           </div>
@@ -721,7 +686,7 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
 function SkorsingModal({ student, onClose, onSave }) {
   const initialDuration = student?.durationValue || 4
   const initialUnit = student?.durationUnit || 'Bulan'
-  const startDateStr = student?.startDate || '2026-11-03'
+  const startDateStr = student?.startDate || toInputDate(new Date())
 
   const [durationValue, setDurationValue] = useState(initialDuration)
   const [durationUnit, setDurationUnit] = useState(initialUnit)
@@ -732,6 +697,14 @@ function SkorsingModal({ student, onClose, onSave }) {
   const [reason, setReason] = useState(student?.reason || '')
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
 
   const handleDurationChange = (val) => {
     const parsed = Math.max(1, Number(val) || 1)
@@ -779,7 +752,12 @@ function SkorsingModal({ student, onClose, onSave }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
+    >
       <div className="w-full max-w-[460px] overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-start gap-3">
@@ -805,7 +783,9 @@ function SkorsingModal({ student, onClose, onSave }) {
 
         <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
           <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-4 py-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mahasiswa Terpilih:</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Mahasiswa Terpilih:
+            </p>
             <p className="mt-0.5 text-xs font-bold text-slate-900">
               {student?.name} ({student?.nim})
             </p>
@@ -899,7 +879,7 @@ function SkorsingModal({ student, onClose, onSave }) {
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#B91C1C] disabled:opacity-60"
             >
               {submitting && <Loader2 size={13} className="animate-spin" />}
-              Simpan &amp; Keluarkan dari Draf
+              Simpan Perubahan Skorsing
             </button>
           </div>
         </form>
@@ -914,9 +894,35 @@ function SkorsingModal({ student, onClose, onSave }) {
 function RiwayatPerubahanContent() {
   const navigate = useNavigate()
   const currentUser = getUser()
+  const profileRef = useRef(null)
+  const mountedRef = useRef(true)
   const [profileOpen, setProfileOpen] = useState(false)
-  const displayName =
-    extractRoleLabel(currentUser?.nama || currentUser?.name) || 'Ningrum'
+  const displayName = extractRoleLabel(currentUser?.nama || currentUser?.name) || 'Ningrum'
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!profileOpen) return
+    const onDocClick = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setProfileOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [profileOpen])
 
   const handleLogout = async () => {
     try {
@@ -932,9 +938,8 @@ function RiwayatPerubahanContent() {
   const [loadError, setLoadError] = useState('')
   const [entries, setEntries] = useState([])
   const [summaryData, setSummaryData] = useState(null)
-  const [activeListEndpoint, setActiveListEndpoint] = useState('/admin/riwayat')
 
-  const [skorsingUsers, setSkorsingUsers] = useState(FALLBACK_SKORSING_DEMO)
+  const [skorsingUsers, setSkorsingUsers] = useState([])
   const [skorsingTarget, setSkorsingTarget] = useState(null)
   const [skorsingBusyId, setSkorsingBusyId] = useState(null)
   const [skorsingNotice, setSkorsingNotice] = useState('')
@@ -949,9 +954,9 @@ function RiwayatPerubahanContent() {
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [detailError, setDetailError] = useState('')
 
-  const loadSuspendedUsers = useCallback(async () => {
+  const fetchSuspendedUsers = useCallback(async () => {
     try {
-      const res = await api.get('/admin/users', {
+      const res = await api.get(USERS_ENDPOINT, {
         params: {
           role: 'Mahasiswa',
           is_active: 0,
@@ -965,61 +970,62 @@ function RiwayatPerubahanContent() {
           : Array.isArray(res)
             ? res
             : []
-      const metaMap = readSkorsingMetaMap()
-      const mapped = rawList
-        .map((u) => normalizeSuspendedMahasiswa(u, metaMap))
-        .filter(Boolean)
-
-      if (mapped.length > 0) {
-        setSkorsingUsers(mapped)
-      } else {
-        const demoMeta = metaMap['demo-dimas-1']
-        if (demoMeta) {
-          setSkorsingUsers((prev) =>
-            prev.map((u) => (u.id === 'demo-dimas-1' ? { ...u, ...demoMeta } : u))
-          )
-        }
-      }
+      const mapped = rawList.map(normalizeSuspendedMahasiswa).filter(Boolean)
+      if (mountedRef.current) setSkorsingUsers(mapped)
     } catch {
-      // Tetap gunakan fallback data jika endpoint /admin/users belum mengembalikan data
+      if (mountedRef.current) setSkorsingUsers([])
     }
   }, [])
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setLoadError('')
-    try {
-      const [listRes, sumRes] = await Promise.all([
-        fetchFirstAvailable(LIST_ENDPOINTS, { limit: 100, per_page: 100 }),
-        fetchFirstAvailable(SUMMARY_ENDPOINTS),
-        loadSuspendedUsers(),
-      ])
-
-      if (listRes.ok) {
-        if (listRes.endpoint) setActiveListEndpoint(listRes.endpoint)
-        const parsed = extractRiwayatCollection(listRes.data)
-        setEntries(parsed.items)
-      } else {
-        setEntries([])
-        const status = listRes.error?.status ?? listRes.error?.response?.status
-        if (status === 401 || status === 403) {
-          setLoadError(errorMessage(listRes.error, 'Sesi berakhir atau tidak memiliki akses riwayat'))
-        } else {
-          setLoadError('')
-        }
-      }
-
-      if (sumRes.ok && sumRes.data) {
-        setSummaryData(sumRes.data?.data ?? sumRes.data)
-      }
-    } finally {
-      setLoading(false)
+  const fetchRiwayatList = useCallback(async (typeFilter = '') => {
+    const params = { limit: 100, per_page: 100 }
+    if (typeFilter === 'Skorsing') {
+      params.jenis = 'skorsing'
     }
-  }, [loadSuspendedUsers])
+    const res = await api.get(LIST_ENDPOINT, { params })
+    const parsed = extractRiwayatCollection(res)
+    if (mountedRef.current) {
+      setEntries(parsed.items)
+    }
+  }, [])
+
+  const load = useCallback(
+    async (typeFilter = '') => {
+      setLoading(true)
+      setLoadError('')
+      try {
+        const [listResult, sumResult] = await Promise.allSettled([
+          fetchRiwayatList(typeFilter),
+          api.get(SUMMARY_ENDPOINT),
+          fetchSuspendedUsers(),
+        ])
+
+        if (!mountedRef.current) return
+
+        if (listResult.status === 'rejected') {
+          setEntries([])
+          const err = listResult.reason
+          const status = err?.status ?? err?.response?.status
+          if (status === 401 || status === 403) {
+            setLoadError(errorMessage(err, 'Sesi berakhir atau tidak memiliki akses riwayat'))
+          } else {
+            setLoadError(errorMessage(err, 'Gagal memuat daftar riwayat perubahan'))
+          }
+        }
+
+        if (sumResult.status === 'fulfilled' && sumResult.value) {
+          setSummaryData(sumResult.value?.data ?? sumResult.value)
+        }
+      } finally {
+        if (mountedRef.current) setLoading(false)
+      }
+    },
+    [fetchRiwayatList, fetchSuspendedUsers]
+  )
 
   useEffect(() => {
-    load()
-  }, [load])
+    load(type)
+  }, [load, type])
 
   const counts = useMemo(() => {
     try {
@@ -1033,6 +1039,7 @@ function RiwayatPerubahanContent() {
           0,
         Dikembalikan:
           summaryData.dikembalikan ?? summaryData.Dikembalikan ?? computed.Dikembalikan ?? 0,
+        Skorsing: summaryData.skorsing ?? summaryData.Skorsing ?? computed.Skorsing ?? 0,
         'Perubahan Data & Berkas':
           summaryData.perubahan_data ??
           summaryData['Perubahan Data & Berkas'] ??
@@ -1048,6 +1055,7 @@ function RiwayatPerubahanContent() {
       return {
         'Pengajuan Revisi': 0,
         Dikembalikan: 0,
+        Skorsing: 0,
         'Perubahan Data & Berkas': 0,
         'Pengesahan Berita Acara': 0,
       }
@@ -1061,6 +1069,12 @@ function RiwayatPerubahanContent() {
       .filter(Boolean)
     return [...new Set([...base, ...dynamic])]
   }, [entries])
+
+  const typeOptions = useMemo(() => {
+    const base = Array.isArray(CHANGE_TYPES) ? CHANGE_TYPES.map(extractRoleLabel) : []
+    if (!base.includes('Skorsing')) base.push('Skorsing')
+    return [...new Set(base)]
+  }, [])
 
   const filtered = useMemo(() => {
     return applyRiwayatFilter(entries, {
@@ -1088,17 +1102,20 @@ function RiwayatPerubahanContent() {
     setDetailError('')
     if (!entry?.id) return
 
+    const targetId = entry.id
     setLoadingDetail(true)
     try {
-      const res = await api.get(`${activeListEndpoint}/${entry.id}`)
+      const res = await api.get(`${LIST_ENDPOINT}/${targetId}`)
       const normalized = normalizeRiwayatRow(res?.data ?? res)
-      if (normalized) {
-        setSelected((prev) => ({ ...prev, ...normalized }))
+      if (normalized && mountedRef.current) {
+        setSelected((prev) => (prev && prev.id === targetId ? { ...prev, ...normalized } : prev))
       }
     } catch (err) {
-      setDetailError(errorMessage(err, 'Gagal memuat detail lengkap riwayat'))
+      if (mountedRef.current) {
+        setDetailError(errorMessage(err, 'Gagal memuat detail lengkap riwayat'))
+      }
     } finally {
-      setLoadingDetail(false)
+      if (mountedRef.current) setLoadingDetail(false)
     }
   }
 
@@ -1111,82 +1128,37 @@ function RiwayatPerubahanContent() {
     reason,
   }) => {
     setSkorsingNotice('')
-    const formattedEnd = endDate ? formatDisplayDate(endDate) : '-'
-    const statusLabel = `Diskors ${durationValue} ${durationUnit} (s.d. ${formattedEnd})`
 
-    if (!student.isDemo && !student.active) {
-      await api.patch(`/admin/users/${student.id}/status`, { is_active: false })
-    }
-
-    writeSkorsingMeta(student.id, {
-      durationValue,
-      durationUnit,
-      startDate,
-      endDate,
-      reason,
-      active: true,
-      statusLabel,
+    await api.patch(`${USERS_ENDPOINT}/${student.id}/status`, {
+      is_active: false,
+      durasi_skorsing: durationValue,
+      satuan_skorsing: durationUnit,
+      skorsing_mulai: startDate,
+      skorsing_berakhir: endDate || null,
+      alasan_skorsing: reason,
     })
 
-    setSkorsingUsers((prev) =>
-      prev.map((u) =>
-        u.id === student.id
-          ? {
-              ...u,
-              durationValue,
-              durationUnit,
-              startDate,
-              endDate,
-              reason,
-              active: true,
-              statusLabel,
-            }
-          : u
-      )
-    )
-    setSkorsingNotice(`Durasi skorsing ${student.name} berhasil diperbarui.`)
+    await Promise.allSettled([fetchSuspendedUsers(), fetchRiwayatList(type)])
+    if (mountedRef.current) {
+      setSkorsingNotice(`Status dan durasi skorsing ${student.name} berhasil diperbarui di server.`)
+    }
   }
 
   const handleCabutSkorsing = async (student) => {
     setSkorsingNotice('')
     setSkorsingBusyId(student.id)
     try {
-      if (!student.isDemo) {
-        await api.patch(`/admin/users/${student.id}/status`, { is_active: true })
-      }
-
-      writeSkorsingMeta(student.id, {
-        active: false,
-        statusLabel: 'Skorsing Dicabut (Aktif)',
-      })
-
-      setSkorsingUsers((prev) =>
-        prev.map((u) =>
-          u.id === student.id
-            ? {
-                ...u,
-                active: false,
-                statusLabel: 'Skorsing Dicabut (Aktif)',
-              }
-            : u
-        )
-      )
-      setSkorsingNotice(
-        student.isDemo
-          ? `Status skorsing ${student.name} dicabut (mode simulasi).`
-          : `Akun ${student.name} berhasil diaktifkan kembali dan tercatat di riwayat.`
-      )
-
-      if (!student.isDemo) {
-        const listRes = await fetchFirstAvailable(LIST_ENDPOINTS, { limit: 100, per_page: 100 })
-        if (listRes.ok) {
-          setEntries(extractRiwayatCollection(listRes.data).items)
-        }
+      await api.patch(`${USERS_ENDPOINT}/${student.id}/status`, { is_active: true })
+      await Promise.allSettled([fetchSuspendedUsers(), fetchRiwayatList(type)])
+      if (mountedRef.current) {
+        setSkorsingNotice(`Akun ${student.name} berhasil diaktifkan kembali dan tercatat di riwayat.`)
       }
     } catch (err) {
-      setSkorsingNotice(errorMessage(err, 'Gagal mencabut status skorsing mahasiswa'))
+      if (mountedRef.current) {
+        setSkorsingNotice(errorMessage(err, 'Gagal mencabut status skorsing mahasiswa'))
+      }
     } finally {
-      setSkorsingBusyId(null)
+      if (mountedRef.current) setSkorsingBusyId(null)
     }
   }
 
@@ -1201,22 +1173,22 @@ function RiwayatPerubahanContent() {
         <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-[#E2E8F0] bg-white px-4 pl-14 lg:px-8 lg:pl-8">
           <div>
             <h1 className="text-[20px] font-bold text-[#0F172A]">Riwayat Perubahan</h1>
-            <p className="text-[10.5px] text-[#64748B]">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
+            <p className="text-[10.5px] text-[#64748B]">
+              Sistem Informasi Yudisium Terpadu DTEDI SV UGM
+            </p>
           </div>
 
-          <div className="relative shrink-0">
+          <div className="relative shrink-0" ref={profileRef}>
             <button
               type="button"
               onClick={() => setProfileOpen((open) => !open)}
-              className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+              className="flex items-center gap-2.5 rounded-full p-1 transition hover:bg-gray-50 sm:rounded-xl sm:px-2 sm:py-1.5"
             >
               <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
-              <p className="hidden md:block text-[14px] font-bold text-gray-900">
-                {displayName}
-              </p>
+              <p className="hidden text-[14px] font-bold text-gray-900 md:block">{displayName}</p>
               <ChevronDown
                 size={18}
-                className={`hidden md:block text-gray-500 transition ${
+                className={`hidden text-gray-500 transition md:block ${
                   profileOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -1236,10 +1208,12 @@ function RiwayatPerubahanContent() {
 
         <main className="space-y-5 p-4 sm:p-6">
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">Riwayat Perubahan dan Aktivitas Sistem</h2>
+            <h2 className="text-xl font-bold text-slate-900">
+              Riwayat Perubahan dan Aktivitas Sistem
+            </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
-              Pantau seluruh pengajuan revisi, pengembalian dokumen, perubahan data, dan pengesahan yang dilakukan oleh
-              Mahasiswa, Staf Administrasi, Kaprodi, Manit, maupun Kadep.
+              Pantau seluruh pengajuan revisi, pengembalian dokumen, perubahan data, dan pengesahan
+              yang dilakukan oleh Mahasiswa, Staf Administrasi, Kaprodi, Manit, maupun Kadep.
             </p>
           </div>
 
@@ -1262,7 +1236,9 @@ function RiwayatPerubahanContent() {
                 >
                   <div className="flex items-start justify-between">
                     <p className="text-xs font-bold text-slate-800">{c.type}</p>
-                    <span className={`flex h-8 w-8 items-center justify-center rounded-lg border ${c.iconBox}`}>
+                    <span
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg border ${c.iconBox}`}
+                    >
                       <Icon size={16} />
                     </span>
                   </div>
@@ -1277,10 +1253,12 @@ function RiwayatPerubahanContent() {
 
           {/* MANAJEMEN AKSES • DAFTAR PENGGUNA (TAB MAHASISWA) */}
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900">Manajemen Akses • Daftar Pengguna (Tab Mahasiswa)</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              Manajemen Akses • Daftar Pengguna (Tab Mahasiswa)
+            </h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Super Admin dapat mengubah durasi atau mencabut status skorsing lebih awal jika terdapat ralat keputusan
-              departemen.
+              Super Admin dapat mengubah durasi atau mencabut status skorsing lebih awal jika terdapat
+              ralat keputusan departemen.
             </p>
 
             {skorsingNotice && (
@@ -1300,6 +1278,13 @@ function RiwayatPerubahanContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
+                  {!loading && skorsingUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
+                        Tidak ada mahasiswa dalam status skorsing aktif.
+                      </td>
+                    </tr>
+                  )}
                   {skorsingUsers.map((u) => (
                     <tr key={u.id} className="align-middle hover:bg-slate-50/60">
                       <td className="px-4 py-4">
@@ -1334,7 +1319,9 @@ function RiwayatPerubahanContent() {
                             onClick={() => handleCabutSkorsing(u)}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            {skorsingBusyId === u.id && <Loader2 size={12} className="animate-spin" />}
+                            {skorsingBusyId === u.id && (
+                              <Loader2 size={12} className="animate-spin" />
+                            )}
                             Cabut Skorsing
                           </button>
                         </div>
@@ -1392,7 +1379,10 @@ function RiwayatPerubahanContent() {
             {/* PENCARIAN & FILTER */}
             <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_220px_240px]">
               <div className="relative">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
                   type="text"
                   value={query}
@@ -1435,14 +1425,11 @@ function RiwayatPerubahanContent() {
                   className={selectCls}
                 >
                   <option value="">Semua Jenis Perubahan</option>
-                  {CHANGE_TYPES.map((t) => {
-                    const typeLabel = extractRoleLabel(t)
-                    return (
-                      <option key={typeLabel} value={typeLabel}>
-                        {typeLabel}
-                      </option>
-                    )
-                  })}
+                  {typeOptions.map((typeLabel) => (
+                    <option key={typeLabel} value={typeLabel}>
+                      {typeLabel}
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown
                   size={14}
@@ -1458,7 +1445,7 @@ function RiwayatPerubahanContent() {
                 </span>
                 <button
                   type="button"
-                  onClick={load}
+                  onClick={() => load(type)}
                   className="rounded-lg border border-rose-200 bg-white px-3 py-1 font-bold"
                 >
                   Coba lagi
@@ -1499,10 +1486,14 @@ function RiwayatPerubahanContent() {
                     const safeRoles = Array.isArray(e.roles) ? e.roles.map(extractRoleLabel) : []
                     return (
                       <tr key={e.id ?? idx} className="align-middle hover:bg-slate-50/60">
-                        <td className="whitespace-nowrap px-5 py-5 text-slate-600">{formatWaktu(e.time)}</td>
+                        <td className="whitespace-nowrap px-5 py-5 text-slate-600">
+                          {formatWaktu(e.time)}
+                        </td>
                         <td className="px-4 py-5">
                           <p className="font-bold text-slate-900">{e.actor}</p>
-                          {e.actorMeta && <p className="mt-0.5 text-[10px] text-slate-400">{e.actorMeta}</p>}
+                          {e.actorMeta && (
+                            <p className="mt-0.5 text-[10px] text-slate-400">{e.actorMeta}</p>
+                          )}
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {safeRoles.map((r, rIdx) => (
                               <RoleChip key={`${r}-${rIdx}`} role={r} />
@@ -1515,7 +1506,9 @@ function RiwayatPerubahanContent() {
                             <TypeChip type={e.type} label={e.statusLabel} />
                           </div>
                         </td>
-                        <td className="max-w-[320px] px-4 py-5 leading-relaxed text-slate-600">{e.detail}</td>
+                        <td className="max-w-[320px] px-4 py-5 leading-relaxed text-slate-600">
+                          {e.detail}
+                        </td>
                         <td className="px-4 py-5 text-center">
                           <button
                             type="button"

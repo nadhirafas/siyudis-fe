@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ApiError,
@@ -12,6 +12,7 @@ import {
 import { getUser, saveUser } from '../services/auth'
 import {
   getActiveForm,
+  getMahasiswaDashboard,
   getMyPengajuan,
   getProfile,
   listProgramStudi,
@@ -24,6 +25,7 @@ import {
   buildFieldStatusBadgesForStudent,
   cleanNim,
   evaluateFieldRequiredForProdi,
+  getSuspensionInfo,
   isDuplicateIdentityField,
   isEventOpen,
   isFileType,
@@ -97,6 +99,20 @@ function resolveExactOptionText(field, rawValue) {
   return val
 }
 
+function extractUploadedUrl(up) {
+  if (!up) return ''
+  if (typeof up === 'string') return up.trim()
+  const data = up?.data && typeof up.data === 'object' ? up.data : up
+  return String(
+    data?.file_path ??
+      data?.dokumen_url ??
+      data?.file_url ??
+      data?.url ??
+      data?.path ??
+      ''
+  ).trim()
+}
+
 function getDraftKey(mode, eventId, userId) {
   return `${DRAFT_STORAGE_PREFIX}${mode}_${eventId ?? 'default'}_${userId ?? 'anon'}`
 }
@@ -118,7 +134,7 @@ function writeDraft(key, payload) {
   try {
     localStorage.setItem(key, JSON.stringify(payload))
   } catch {
-    return
+    // ignore quota errors
   }
 }
 
@@ -127,7 +143,7 @@ function clearDraft(key) {
   try {
     localStorage.removeItem(key)
   } catch {
-    return
+    // ignore storage errors
   }
 }
 
@@ -175,7 +191,7 @@ async function saveDraftFile(draftKey, fieldId, file) {
       tx.onerror = () => reject(tx.error)
     })
   } catch {
-    return
+    // ignore IDB errors
   } finally {
     if (db) db.close()
   }
@@ -234,7 +250,7 @@ async function clearDraftFiles(draftKey) {
       tx.onerror = () => reject(tx.error)
     })
   } catch {
-    return
+    // ignore IDB errors
   } finally {
     if (db) db.close()
   }
@@ -335,6 +351,7 @@ export default function useYudisiumForm(mode = 'create') {
   const [loadError, setLoadError] = useState('')
   const [activeForm, setActiveForm] = useState(null)
   const [pengajuan, setPengajuan] = useState(null)
+  const [dashboard, setDashboard] = useState(null)
   const [prodiList, setProdiList] = useState([])
   const [profile, setProfile] = useState({ name: '', nim: '', prodiId: '' })
   const [values, setValues] = useState({})
@@ -350,6 +367,11 @@ export default function useYudisiumForm(mode = 'create') {
   const [draftReady, setDraftReady] = useState(false)
   const [now] = useState(() => Date.now())
 
+  const activeFormRef = useRef(null)
+  const valuesRef = useRef({})
+  activeFormRef.current = activeForm
+  valuesRef.current = values
+
   const draftKey = useMemo(() => {
     const uid = user?.id ?? user?.nim ?? user?.nomor_induk ?? user?.email ?? 'anon'
     const eid = activeForm?.eventId ?? activeForm?.event?.id ?? 'default'
@@ -364,20 +386,33 @@ export default function useYudisiumForm(mode = 'create') {
       listProgramStudi().catch(() => []),
       getActiveForm().catch(() => null),
       getMyPengajuan().catch(() => null),
+      getMahasiswaDashboard().catch(() => null),
     ])
-      .then(async ([profileRaw, prodis, formRaw, pengajuanRaw]) => {
+      .then(async ([profileRaw, prodis, formRaw, pengajuanRaw, dashboardRaw]) => {
         if (cancelled) return
 
         const merged =
           profileRaw && typeof profileRaw === 'object' ? { ...getUser(), ...profileRaw } : getUser()
         if (profileRaw && typeof profileRaw === 'object') saveUser(merged)
         setUser(merged)
-        setProdiList(Array.isArray(prodis) ? prodis : [])
+
+        const resolvedProdis =
+          Array.isArray(prodis) && prodis.length > 0
+            ? prodis
+            : merged?.program_studi && typeof merged.program_studi === 'object'
+              ? [merged.program_studi]
+              : []
+        setProdiList(resolvedProdis)
+        setDashboard(dashboardRaw)
 
         const p = normalizeMyPengajuan(pengajuanRaw)
         setPengajuan(p)
 
-        if (!isEdit && p) {
+        const susp = getSuspensionInfo(merged, p, dashboardRaw)
+        const isSkorsingStatus = String(p?.status || '').toLowerCase() === 'skorsing'
+        const isReapplyAllowedAfterSkorsing = isSkorsingStatus && susp.canReapply
+
+        if (!isEdit && p && !isReapplyAllowedAfterSkorsing) {
           navigate('/pelacakan-yudisium', { replace: true })
           return
         }
@@ -399,8 +434,8 @@ export default function useYudisiumForm(mode = 'create') {
         const uid = merged?.id ?? merged?.nim ?? merged?.nomor_induk ?? merged?.email ?? 'anon'
         const eid = form?.eventId ?? form?.event?.id ?? 'default'
         const activeDraftKey = getDraftKey(mode, eid, uid)
-        const savedDraft = readDraft(activeDraftKey)
-        const savedDraftFiles = await loadDraftFiles(activeDraftKey)
+        const savedDraft = isReapplyAllowedAfterSkorsing ? null : readDraft(activeDraftKey)
+        const savedDraftFiles = isReapplyAllowedAfterSkorsing ? {} : await loadDraftFiles(activeDraftKey)
         if (cancelled) return
 
         if (isEdit && p && form) {
@@ -449,8 +484,9 @@ export default function useYudisiumForm(mode = 'create') {
             if (!fv || fv.value === '' || fv.value === null) return
             if (isFileType(f.type)) {
               const fieldValueId = fv.id ?? fv.fieldValueId
+              const docUrl = fv.dokumen_url || ''
               const rawCandidate =
-                fv.dokumen_url ||
+                docUrl ||
                 fv.url ||
                 fv.fileUrl ||
                 fv.file_url ||
@@ -493,18 +529,15 @@ export default function useYudisiumForm(mode = 'create') {
             setIntegrityChecked(savedDraft.integrityChecked)
           }
         } else {
+          // L1: nama mahasiswa selalu mengikuti server/profil, tidak ditimpa draft lokal
           setProfile({
-            name: savedDraft?.profile?.name || baseProfile.name,
+            name: baseProfile.name,
             nim: savedDraft?.profile?.nim || baseProfile.nim,
             prodiId: savedDraft?.profile?.prodiId || baseProfile.prodiId,
           })
           const restoredDraft = restoreDraftValues(savedDraft, form?.fields ?? [])
-          if (Object.keys(restoredDraft).length > 0) {
-            setValues(restoredDraft)
-          }
-          if (Object.keys(savedDraftFiles).length > 0) {
-            setFiles(savedDraftFiles)
-          }
+          setValues(restoredDraft)
+          setFiles(savedDraftFiles)
           if (typeof savedDraft?.integrityChecked === 'boolean') {
             setIntegrityChecked(savedDraft.integrityChecked)
           }
@@ -560,12 +593,12 @@ export default function useYudisiumForm(mode = 'create') {
       fieldMeta[f.id] = { name: f.name, type: f.type }
     })
     writeDraft(draftKey, {
-      profile,
+      profile: { nim: profile.nim, prodiId: profile.prodiId },
       values,
       fieldMeta,
       integrityChecked,
     })
-  }, [draftReady, draftKey, profile, values, fields, integrityChecked])
+  }, [draftReady, draftKey, profile.nim, profile.prodiId, values, fields, integrityChecked])
 
   const prodiListSorted = useMemo(
     () =>
@@ -749,7 +782,7 @@ export default function useYudisiumForm(mode = 'create') {
       return next
     })
     if (draftKey) {
-      saveDraftFile(draftKey, fieldId, file instanceof File ? file : null)
+      void saveDraftFile(draftKey, fieldId, file instanceof File ? file : null)
     }
   }
   const setFileError = (fieldId, message) => setFileErrors((prev) => ({ ...prev, [fieldId]: message }))
@@ -773,9 +806,11 @@ export default function useYudisiumForm(mode = 'create') {
       const raw = await getActiveForm()
       const nextForm = normalizeActiveForm(raw)
       if (nextForm) {
-        const oldFieldsById = new Map((activeForm?.fields ?? []).map((f) => [String(f.id), f]))
+        const currentForm = activeFormRef.current
+        const currentValues = valuesRef.current
+        const oldFieldsById = new Map((currentForm?.fields ?? []).map((f) => [String(f.id), f]))
         const valuesByName = new Map()
-        Object.entries(values).forEach(([oldId, val]) => {
+        Object.entries(currentValues).forEach(([oldId, val]) => {
           const oldField = oldFieldsById.get(String(oldId))
           if (oldField?.name && val !== undefined && val !== '') {
             valuesByName.set(String(oldField.name).trim().toLowerCase(), val)
@@ -784,8 +819,8 @@ export default function useYudisiumForm(mode = 'create') {
 
         const migratedValues = {}
         nextForm.fields.forEach((nf) => {
-          if (values[nf.id] !== undefined) {
-            migratedValues[nf.id] = values[nf.id]
+          if (currentValues[nf.id] !== undefined) {
+            migratedValues[nf.id] = currentValues[nf.id]
           } else {
             const matchedVal = valuesByName.get(String(nf.name || '').trim().toLowerCase())
             if (matchedVal !== undefined) {
@@ -820,15 +855,23 @@ export default function useYudisiumForm(mode = 'create') {
     const targetIdToPrimaryId = new Map()
 
     try {
+      // L1: BE mengabaikan `nama`; jangan kirim/timpa `nama` secara lokal
       const changed = {}
-      if (profile.name.trim() !== (user?.nama || '')) changed.nama = profile.name.trim()
-      if (profile.nim.trim() !== (user?.nomor_induk || user?.nim || '')) changed.nomor_induk = profile.nim.trim()
+      if (profile.nim.trim() !== (user?.nomor_induk || user?.nim || '')) {
+        changed.nomor_induk = profile.nim.trim()
+      }
       if (String(profile.prodiId) !== String(user?.program_studi_id ?? user?.program_studi?.id ?? '')) {
         changed.program_studi_id = Number(profile.prodiId)
       }
       if (Object.keys(changed).length > 0) {
         const updated = await updateProfile(changed)
-        const merged = { ...getUser(), ...(updated && typeof updated === 'object' ? updated : {}), ...changed }
+        const currentUser = getUser()
+        const merged = {
+          ...currentUser,
+          ...(updated && typeof updated === 'object' ? updated : {}),
+          ...changed,
+          nama: currentUser?.nama ?? updated?.nama ?? '',
+        }
         saveUser(merged)
         setUser(merged)
       }
@@ -840,7 +883,7 @@ export default function useYudisiumForm(mode = 'create') {
         if (file instanceof File) {
           try {
             const up = await uploadDokumen(file)
-            const url = up?.file_path ?? up?.dokumen_url ?? up?.file_url ?? up?.url ?? up?.path ?? ''
+            const url = extractUploadedUrl(up)
             if (!url) throw new Error('Server tidak mengembalikan file_url')
             saveUploadedFileName(url, file.name)
             urls[f.id] = url
@@ -870,7 +913,7 @@ export default function useYudisiumForm(mode = 'create') {
         } else if (isDuplicateIdentityField(f)) {
           const lowerName = String(f.name || '').toLowerCase()
           if (lowerName.includes('nama')) {
-            value = profile.name.trim()
+            value = (user?.nama || profile.name || '').trim()
           } else if (lowerName.includes('nim') || lowerName.includes('induk')) {
             value = profile.nim.trim()
           } else if (lowerName.includes('prodi') || lowerName.includes('studi')) {
@@ -919,7 +962,7 @@ export default function useYudisiumForm(mode = 'create') {
 
       if (isEdit) {
         await revisiPengajuan({
-          pakta_integritas: Boolean(integrityChecked),
+          pakta_integritas: true,
           field_values,
         })
       } else {
@@ -930,7 +973,7 @@ export default function useYudisiumForm(mode = 'create') {
         }
         await submitPengajuan({
           yudisium_event_id: eventId,
-          pakta_integritas: Boolean(integrityChecked),
+          pakta_integritas: true,
           field_values,
         })
       }
@@ -979,10 +1022,16 @@ export default function useYudisiumForm(mode = 'create') {
         } else {
           setSubmitError(errorMessage(err, 'Pengajuan gagal dikirim'))
         }
-        if (err.status === 409 && !isEdit) {
-          clearDraft(draftKey)
-          await clearDraftFiles(draftKey)
-          setTimeout(() => navigate('/pelacakan-yudisium'), 1800)
+        if (err.status === 409) {
+          const msg = String(err.message || '')
+          const isSkorsingConflict = /skorsing|periode berikutnya/i.test(msg)
+          if (isSkorsingConflict) {
+            setSubmitError(msg || 'Pengajuan tidak dapat diproses karena masa skorsing.')
+          } else if (!isEdit) {
+            clearDraft(draftKey)
+            await clearDraftFiles(draftKey)
+            setTimeout(() => navigate('/pelacakan-yudisium'), 1800)
+          }
         }
       } else {
         setSubmitError(errorMessage(err, 'Pengajuan gagal dikirim'))
@@ -999,6 +1048,7 @@ export default function useYudisiumForm(mode = 'create') {
     loadError,
     activeForm,
     pengajuan,
+    dashboard,
     event,
     isClosed,
     editBlocked,

@@ -365,8 +365,7 @@ function DocumentCard({
   const canPreview = Boolean(file instanceof File || existingUrl)
 
   const rawDescription = document.description ?? ''
-  const hasDescription =
-    typeof rawDescription === 'string' && rawDescription.trim().length > 0
+  const hasDescription = typeof rawDescription === 'string' && rawDescription.trim().length > 0
 
   const acceptString = document.accept || '.pdf,.png'
   const displayType = document.type || 'PDF/PNG'
@@ -383,10 +382,7 @@ function DocumentCard({
       .filter(Boolean)
 
     if (acceptedExtensions.length > 0 && !acceptedExtensions.includes(extension)) {
-      onErrorChange(
-        document.id,
-        `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`
-      )
+      onErrorChange(document.id, `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`)
       onFileChange(document.id, null)
       return
     }

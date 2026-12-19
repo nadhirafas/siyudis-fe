@@ -14,6 +14,7 @@ export function saveUploadedFileName(filePath, originalName) {
     map[String(filePath).trim()] = String(originalName).trim()
     localStorage.setItem(FILE_NAME_MAP_KEY, JSON.stringify(map))
   } catch {
+    // ignore storage errors
   }
 }
 
@@ -26,6 +27,14 @@ export function getUploadedFileName(filePath) {
     return map[String(filePath).trim()] || ''
   } catch {
     return ''
+  }
+}
+
+export function clearUploadedFileNames() {
+  try {
+    localStorage.removeItem(FILE_NAME_MAP_KEY)
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -44,14 +53,37 @@ function buildQuery(params) {
   const q = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {
     if (value === undefined || value === null || value === '') return
+    if (Array.isArray(value)) {
+      value.forEach((v) => {
+        if (v !== undefined && v !== null && v !== '') q.append(key, v)
+      })
+      return
+    }
     q.append(key, value)
   })
   const str = q.toString()
   return str ? `?${str}` : ''
 }
 
+function handleUnauthorized() {
+  clearToken()
+  clearUser()
+  clearUploadedFileNames()
+  if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+    window.location.href = '/'
+  }
+}
+
 export async function apiRequest(path, options = {}) {
-  const { method = 'GET', body, params, formData, responseType = 'json', timeoutMs = 20000 } = options
+  const {
+    method = 'GET',
+    body,
+    params,
+    formData,
+    responseType = 'json',
+    timeoutMs = 20000,
+    skipAuthRedirect = false,
+  } = options
 
   const headers = { Accept: 'application/json' }
   const token = getToken()
@@ -70,9 +102,18 @@ export async function apiRequest(path, options = {}) {
   const controller = new AbortController()
   const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
 
+  const rawPath = String(path || '')
+  const isAbsoluteUrl = /^https?:\/\//i.test(rawPath)
+  const normalizedPath = isAbsoluteUrl
+    ? rawPath
+    : rawPath.startsWith('/')
+      ? rawPath
+      : `/${rawPath}`
+  const url = `${isAbsoluteUrl ? '' : API_URL}${normalizedPath}${buildQuery(params)}`
+
   let response
   try {
-    response = await fetch(`${API_URL}${path}${buildQuery(params)}`, {
+    response = await fetch(url, {
       method,
       headers,
       body: payload,
@@ -82,26 +123,44 @@ export async function apiRequest(path, options = {}) {
     if (err?.name === 'AbortError') {
       throw new ApiError('Waktu permintaan ke server habis. Silakan coba lagi.', 408)
     }
-    throw new ApiError('Tidak dapat terhubung ke server. Periksa koneksi atau pastikan backend berjalan.', 0)
+    throw new ApiError(
+      'Tidak dapat terhubung ke server. Periksa koneksi atau pastikan backend berjalan.',
+      0,
+    )
   } finally {
     if (timer) clearTimeout(timer)
   }
 
   if (response.status === 401) {
-    clearToken()
-    clearUser()
-    if (window.location.pathname !== '/') window.location.href = '/'
-    throw new ApiError('Sesi berakhir, silakan login kembali.', 401)
+    if (!skipAuthRedirect) handleUnauthorized()
+    let message = 'Sesi berakhir, silakan login kembali.'
+    let data = null
+    try {
+      const raw = await response.text()
+      if (raw) {
+        data = JSON.parse(raw)
+        message = data?.message || message
+      }
+    } catch {
+      // ignore non-json 401 body
+    }
+    throw new ApiError(message, 401, data?.errors, data)
   }
 
   if (responseType === 'blob') {
     if (!response.ok) {
       let message = 'Gagal mengunduh file'
+      let data = null
       try {
-        message = (await response.json()).message || message
+        const raw = await response.text()
+        if (raw) {
+          data = JSON.parse(raw)
+          message = data?.message || message
+        }
       } catch {
+        // ignore non-json error body
       }
-      throw new ApiError(message, response.status)
+      throw new ApiError(message, response.status, data?.errors, data)
     }
     return response.blob()
   }
@@ -169,6 +228,13 @@ export function fileUrl(path) {
   if (clean.startsWith('api/')) {
     return `${BACKEND_ORIGIN}/${clean}`
   }
+  if (
+    clean.startsWith('panduan/') ||
+    clean.startsWith('berita-acara/') ||
+    clean.startsWith('signature/')
+  ) {
+    return `${API_URL}/${clean}`
+  }
   if (clean.startsWith('pengajuan-dokumen/')) {
     return `${API_URL}/${clean}`
   }
@@ -178,12 +244,32 @@ export function fileUrl(path) {
   return `${BACKEND_ORIGIN}/storage/${clean}`
 }
 
+function isSameBackendOrigin(urlStr) {
+  try {
+    const target = new URL(urlStr)
+    const bases = [API_URL, BACKEND_ORIGIN].filter(Boolean)
+    return bases.some((base) => {
+      try {
+        return new URL(base).origin === target.origin
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
 function normalizeProtectedDocPath(input) {
   if (!input) return ''
   const raw = String(input).trim()
   if (/^(blob:|data:)/i.test(raw)) return raw
 
   if (/^https?:\/\//i.test(raw)) {
+    // N5: pertahankan URL eksternal di luar origin backend agar tidak dipaksa ke BE
+    if (!isSameBackendOrigin(raw)) {
+      return raw
+    }
     try {
       const u = new URL(raw)
       let pathname = u.pathname
@@ -209,14 +295,20 @@ function normalizeProtectedDocPath(input) {
 function inferMimeType(hint = '', currentType = '') {
   if (currentType && currentType !== 'application/octet-stream') return currentType
   const lower = String(hint || '').toLowerCase()
-  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.pdf') || lower.includes('/export') || lower.includes('/preview')) {
+    return 'application/pdf'
+  }
   if (lower.endsWith('.png')) return 'image/png'
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
   if (lower.endsWith('.webp')) return 'image/webp'
   return currentType || 'application/octet-stream'
 }
 
-export async function fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackUrl = '') {
+export async function fetchProtectedDocumentBlobUrl(
+  fieldValueIdOrUrl,
+  fallbackUrl = '',
+  options = {},
+) {
   const candidate =
     fieldValueIdOrUrl !== undefined &&
     fieldValueIdOrUrl !== null &&
@@ -229,35 +321,33 @@ export async function fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackU
   const normalized = normalizeProtectedDocPath(candidate)
   if (/^(blob:|data:)/i.test(normalized)) return normalized
 
-  // Jika URL absolut ke host eksternal selain API_URL / BACKEND_ORIGIN, kembalikan langsung
-  if (/^https?:\/\//i.test(normalized)) {
-    const allowedOrigin = API_URL || BACKEND_ORIGIN
-    if (!allowedOrigin || !normalized.startsWith(allowedOrigin)) {
-      return normalized
-    }
+  // Link eksternal lintas origin tidak membutuhkan Bearer token backend
+  if (/^https?:\/\//i.test(normalized) && !isSameBackendOrigin(normalized)) {
+    return normalized
   }
 
-  const blob = await apiRequest(normalized, { responseType: 'blob' })
+  const blob = await apiRequest(normalized, {
+    responseType: 'blob',
+    timeoutMs: options.timeoutMs ?? 60000,
+  })
   if (!blob) return ''
   const mime = inferMimeType(fallbackUrl || String(candidate), blob.type)
   const typedBlob = mime !== blob.type ? new Blob([blob], { type: mime }) : blob
   return URL.createObjectURL(typedBlob)
 }
 
-export async function openProtectedDocument(fieldValueIdOrUrl, fallbackUrl = '') {
-  const url = await fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackUrl)
+export async function openProtectedDocument(fieldValueIdOrUrl, fallbackUrl = '', options = {}) {
+  const url = await fetchProtectedDocumentBlobUrl(fieldValueIdOrUrl, fallbackUrl, options)
   if (!url) return
 
-  const win = window.open(url, '_blank', 'noopener,noreferrer')
-  if (!win) {
-    const a = document.createElement('a')
-    a.href = url
-    a.target = '_blank'
-    a.rel = 'noopener noreferrer'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-  }
+  // N4: jangan memanggil window.open + klik <a> sekaligus karena noopener mengembalikan null
+  const a = document.createElement('a')
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noopener noreferrer'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
 
   if (url.startsWith('blob:')) {
     setTimeout(() => URL.revokeObjectURL(url), 120000)

@@ -28,7 +28,7 @@ import {
   updateField,
   deleteField,
   listProgramStudi,
-} from '../../services/adminAPI'
+} from '../../services/adminApi'
 import {
   isWhatsappField,
   isSelectLikeField,
