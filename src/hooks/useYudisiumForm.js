@@ -12,7 +12,6 @@ import {
 import { getUser, saveUser } from '../services/auth'
 import {
   getActiveForm,
-  getMahasiswaDashboard,
   getMyPengajuan,
   getProfile,
   listProgramStudi,
@@ -351,7 +350,6 @@ export default function useYudisiumForm(mode = 'create') {
   const [loadError, setLoadError] = useState('')
   const [activeForm, setActiveForm] = useState(null)
   const [pengajuan, setPengajuan] = useState(null)
-  const [dashboard, setDashboard] = useState(null)
   const [prodiList, setProdiList] = useState([])
   const [profile, setProfile] = useState({ name: '', nim: '', prodiId: '' })
   const [values, setValues] = useState({})
@@ -386,9 +384,8 @@ export default function useYudisiumForm(mode = 'create') {
       listProgramStudi().catch(() => []),
       getActiveForm().catch(() => null),
       getMyPengajuan().catch(() => null),
-      getMahasiswaDashboard().catch(() => null),
     ])
-      .then(async ([profileRaw, prodis, formRaw, pengajuanRaw, dashboardRaw]) => {
+      .then(async ([profileRaw, prodis, formRaw, pengajuanRaw]) => {
         if (cancelled) return
 
         const merged =
@@ -403,12 +400,11 @@ export default function useYudisiumForm(mode = 'create') {
               ? [merged.program_studi]
               : []
         setProdiList(resolvedProdis)
-        setDashboard(dashboardRaw)
 
         const p = normalizeMyPengajuan(pengajuanRaw)
         setPengajuan(p)
 
-        const susp = getSuspensionInfo(merged, p, dashboardRaw)
+        const susp = getSuspensionInfo(merged, p, null)
         const isSkorsingStatus = String(p?.status || '').toLowerCase() === 'skorsing'
         const isReapplyAllowedAfterSkorsing = isSkorsingStatus && susp.canReapply
 
@@ -529,7 +525,6 @@ export default function useYudisiumForm(mode = 'create') {
             setIntegrityChecked(savedDraft.integrityChecked)
           }
         } else {
-          // L1: nama mahasiswa selalu mengikuti server/profil, tidak ditimpa draft lokal
           setProfile({
             name: baseProfile.name,
             nim: savedDraft?.profile?.nim || baseProfile.nim,
@@ -855,7 +850,6 @@ export default function useYudisiumForm(mode = 'create') {
     const targetIdToPrimaryId = new Map()
 
     try {
-      // L1: BE mengabaikan `nama`; jangan kirim/timpa `nama` secara lokal
       const changed = {}
       if (profile.nim.trim() !== (user?.nomor_induk || user?.nim || '')) {
         changed.nomor_induk = profile.nim.trim()
@@ -1048,7 +1042,7 @@ export default function useYudisiumForm(mode = 'create') {
     loadError,
     activeForm,
     pengajuan,
-    dashboard,
+    dashboard: null,
     event,
     isClosed,
     editBlocked,

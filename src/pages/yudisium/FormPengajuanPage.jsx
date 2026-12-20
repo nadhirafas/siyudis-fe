@@ -365,7 +365,8 @@ function DocumentCard({
   const canPreview = Boolean(file instanceof File || existingUrl)
 
   const rawDescription = document.description ?? ''
-  const hasDescription = typeof rawDescription === 'string' && rawDescription.trim().length > 0
+  const hasDescription =
+    typeof rawDescription === 'string' && rawDescription.trim().length > 0
 
   const acceptString = document.accept || '.pdf,.png'
   const displayType = document.type || 'PDF/PNG'
@@ -382,7 +383,10 @@ function DocumentCard({
       .filter(Boolean)
 
     if (acceptedExtensions.length > 0 && !acceptedExtensions.includes(extension)) {
-      onErrorChange(document.id, `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`)
+      onErrorChange(
+        document.id,
+        `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`
+      )
       onFileChange(document.id, null)
       return
     }
@@ -449,14 +453,14 @@ function DocumentCard({
   return (
     <div
       className={`flex h-full flex-col justify-between gap-3.5 rounded-2xl border p-4 sm:p-5 ${
-        error ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
+        error && !isLocked ? 'border-red-300 bg-[#fffafa]' : 'border-[#dbe1ef] bg-[#f0f3fc]'
       }`}
     >
       <div className="flex flex-1 flex-col gap-3">
         <div className="flex items-start gap-3">
           <div
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${
-              error ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
+              error && !isLocked ? 'bg-red-50 text-red-500' : 'bg-[#dce6fb] text-[#8a6b00]'
             }`}
           >
             {String(document.no ?? document.id).padStart(2, '0')}
@@ -740,8 +744,12 @@ export default function FormPengajuanPage() {
   const subStatus = String(normalizedSubmission?.status || '').toLowerCase()
 
   const suspension = getSuspensionInfo(user, normalizedSubmission)
-  const isSuspended = suspension.isSuspended
-  const endDateFormatted = suspension.endDateFormatted
+  const isSuspended = Boolean(
+    suspension.isSuspended || ['suspended', 'skorsing', 'ditangguhkan'].includes(subStatus)
+  )
+  const endDateFormatted =
+    suspension.endDateFormatted ||
+    (suspension.endDate ? formatDate(suspension.endDate) : null)
 
   const isPostSuspensionReady = Boolean(
     !isSuspended &&
@@ -815,7 +823,7 @@ export default function FormPengajuanPage() {
             </div>
 
             {isSuspended ? (
-              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#F8FAFC] p-5 sm:items-center">
+              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#cbd5e1] bg-[#F8FAFC] p-5 sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2E8F0] text-[#475569]">
                   <Clock size={20} />
                 </div>

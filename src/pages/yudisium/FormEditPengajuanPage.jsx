@@ -1,4 +1,4 @@
-import { useState, Fragment } from 'react'
+import { useState, useEffect, useRef, Fragment } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import {
   Home,
@@ -17,6 +17,7 @@ import {
   BadgeCheck,
   CheckCircle2,
   Gavel,
+  Clock,
   Info,
   Lock,
   Send,
@@ -28,8 +29,10 @@ import {
 
 import { fileUrl, openProtectedDocument } from '../../services/api'
 import { clearUser, logout } from '../../services/auth'
+import { formatDate } from '../../services/normalize'
 import {
   formatBytes,
+  getSuspensionInfo,
   isDuplicateIdentityField,
   isSelectLikeField,
   isWhatsappField,
@@ -39,6 +42,12 @@ import {
 } from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
+
+function parseMaxFileBytes(maxFileSize) {
+  const match = String(maxFileSize || '5 MB').match(/(\d+(?:\.\d+)?)/)
+  const mb = match ? parseFloat(match[1]) : 5
+  return (Number.isFinite(mb) && mb > 0 ? mb : 5) * 1024 * 1024
+}
 
 function linkifyText(text) {
   const urlRegex = /(https?:\/\/[^\s]+)/g
@@ -230,6 +239,17 @@ function Sidebar({ isOpen, onClose }) {
 function Header({ onOpenSidebar, user, isViewOnly, isFormOpen }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef(null)
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   const displayName = user?.nama || user?.name || 'Mahasiswa'
   const email = user?.email || '-'
@@ -285,7 +305,7 @@ function Header({ onOpenSidebar, user, isViewOnly, isFormOpen }) {
         </div>
       </div>
 
-      <div className="relative">
+      <div ref={profileRef} className="relative">
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
@@ -395,7 +415,10 @@ function DocumentCard({
     document.description ?? document.field_desc ?? document.desc ?? document.keterangan ?? ''
   const hasDescription =
     typeof rawDescription === 'string' && rawDescription.trim().length > 0
+  const acceptString = document.accept || '.pdf,.png'
+  const displayType = document.type || 'PDF/PNG'
   const maxFileLabel = document.maxFileSize || '5 MB'
+  const maxFileBytes = parseMaxFileBytes(maxFileLabel)
   const previewUrl = resolveDocumentPreviewUrl(file)
   const [openingPreview, setOpeningPreview] = useState(false)
 
@@ -403,21 +426,24 @@ function DocumentCard({
     if (!selectedFile) return
 
     const extension = `.${selectedFile.name.split('.').pop().toLowerCase()}`
-    const acceptedExtensions = document.accept.split(',').map((item) => item.trim())
+    const acceptedExtensions = acceptString
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
 
-    if (!acceptedExtensions.includes(extension)) {
+    if (acceptedExtensions.length > 0 && !acceptedExtensions.includes(extension)) {
       onErrorChange(
         document.id,
-        `Format berkas tidak sesuai. Berkas harus berupa ${document.type}.`
+        `Format berkas tidak sesuai. Berkas harus berupa ${displayType}.`
       )
       onFileChange(document.id, null)
       return
     }
 
-    if (selectedFile.size > 5 * 1024 * 1024) {
+    if (selectedFile.size > maxFileBytes) {
       onErrorChange(
         document.id,
-        'Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah 5 MB.'
+        `Ukuran berkas terlalu besar. Maksimal ukuran berkas adalah ${maxFileLabel}.`
       )
       onFileChange(document.id, null)
       return
@@ -537,7 +563,7 @@ function DocumentCard({
                   <input
                     type="file"
                     className="hidden"
-                    accept={document.accept}
+                    accept={acceptString}
                     onChange={(event) => {
                       validateFile(event.target.files?.[0])
                       event.target.value = ''
@@ -580,14 +606,14 @@ function DocumentCard({
               }`}
             >
               <FileUp size={15} className="shrink-0" />
-              <span>Pilih Berkas {document.type}</span>
+              <span>Pilih Berkas {displayType}</span>
               <span className="ml-auto pr-3 font-normal text-gray-400">
                 Maks {maxFileLabel.replace(/\s+/g, '')}
               </span>
               <input
                 type="file"
                 className="hidden"
-                accept={document.accept}
+                accept={acceptString}
                 onChange={(event) => {
                   validateFile(event.target.files?.[0])
                   event.target.value = ''
@@ -713,16 +739,33 @@ export default function FormEditPengajuanPage() {
 
   const { mode: trackingMode } = trackingState(pengajuan, user)
   const rawStatus = String(pengajuan?.status || pengajuan?.raw?.status || '').toLowerCase()
+  const suspension = getSuspensionInfo(user, pengajuan)
+
+  const isSuspended = Boolean(
+    suspension.isSuspended || ['suspended', 'skorsing', 'ditangguhkan'].includes(rawStatus)
+  )
+  const endDateFormatted =
+    suspension.endDateFormatted ||
+    (suspension.endDate ? formatDate(suspension.endDate) : null)
+
+  const isPostSuspensionReady = Boolean(
+    !isSuspended &&
+      (pengajuan?.raw?.is_post_suspension === true ||
+        pengajuan?.raw?.ex_suspended === true ||
+        rawStatus === 'ready_resubmit')
+  )
 
   const isRevisionFlow =
-    trackingMode === 'ditolak' ||
-    rawStatus.includes('revision') ||
-    rawStatus.includes('revisi') ||
-    rawStatus.includes('kembalikan') ||
-    rawStatus.includes('returned')
+    !isSuspended &&
+    (trackingMode === 'ditolak' ||
+      rawStatus.includes('revision') ||
+      rawStatus.includes('revisi') ||
+      rawStatus.includes('kembalikan') ||
+      rawStatus.includes('returned'))
 
-  const isActuallyBlocked = Boolean(editBlocked) && !isRevisionFlow
-  const isReadOnly = isViewOnly || isActuallyBlocked
+  const isActuallyBlocked = Boolean(editBlocked) && !isRevisionFlow && !isPostSuspensionReady
+  const isReadOnly = isViewOnly || isActuallyBlocked || isSuspended
+  const hasFileErrors = Object.values(fileErrors).some(Boolean)
   const revisionNote =
     pengajuan?.catatanRevisi ||
     pengajuan?.catatan ||
@@ -743,7 +786,7 @@ export default function FormEditPengajuanPage() {
         onOpenSidebar={() => setSidebarOpen(true)}
         user={user}
         isViewOnly={isViewOnly}
-        isFormOpen={!isReadOnly}
+        isFormOpen={!isReadOnly || isPostSuspensionReady}
       />
 
       <main className="ml-0 pt-[88px] lg:ml-[272px]">
@@ -756,13 +799,47 @@ export default function FormEditPengajuanPage() {
                   : 'Formulir Pengajuan Yudisium'}
               </h2>
               <p className="mt-2 text-xs text-gray-500 sm:text-sm">
-                {isViewOnly
-                  ? 'Tinjau kembali identitas diri, data akademik, serta berkas persyaratan yang telah Anda ajukan'
-                  : 'Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk melakukan pengajuan yudisium'}
+                {isSuspended
+                  ? 'Data dan dokumen pengajuan sebelumnya tetap tersimpan selama masa skorsing.'
+                  : isPostSuspensionReady
+                    ? 'Data dan dokumen dari pengajuan sebelumnya sudah terisi, Anda dapat mengajukan kembali tanpa perlu mengisi atau mengunggah ulang.'
+                    : isViewOnly
+                      ? 'Tinjau kembali identitas diri, data akademik, serta berkas persyaratan yang telah Anda ajukan'
+                      : 'Lengkapi identitas diri, data akademik, dan dokumen-dokumen yang dibutuhkan untuk melakukan pengajuan yudisium'}
               </p>
             </div>
 
-            {isViewOnly ? (
+            {isSuspended ? (
+              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#cbd5e1] bg-[#F8FAFC] p-5 sm:items-center">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2E8F0] text-[#475569]">
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Skorsing aktif • Hanya lihat</h4>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Data dapat dilihat tanpa diubah.{' '}
+                    {endDateFormatted
+                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
+                  </p>
+                </div>
+              </div>
+            ) : isPostSuspensionReady ? (
+              <div className="shadow-xs flex items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 sm:items-center">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
+                  <Clock size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Masa skorsing selesai • Siap diajukan kembali
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Data dan dokumen lama tetap terisi. Periksa kembali kelengkapannya, lalu ajukan
+                    ulang.
+                  </p>
+                </div>
+              </div>
+            ) : isViewOnly ? (
               <div className="shadow-xs flex flex-col items-start gap-4 rounded-2xl border border-[#bfdbfe] bg-[#eff6ff] p-5 sm:flex-row sm:items-center">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#dbeaff] text-[#1d4ed8]">
                   <Eye size={20} />
@@ -1115,7 +1192,7 @@ export default function FormEditPengajuanPage() {
             >
               <input
                 type="checkbox"
-                checked={isReadOnly ? true : integrityChecked}
+                checked={isReadOnly || isPostSuspensionReady ? true : integrityChecked}
                 disabled={isReadOnly}
                 onChange={(e) => setIntegrityChecked(e.target.checked)}
                 className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
@@ -1146,7 +1223,54 @@ export default function FormEditPengajuanPage() {
           )}
 
           <section className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-white px-5 py-5 sm:flex-row sm:px-7">
-            {isViewOnly ? (
+            {isSuspended ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2E8F0] text-[#475569]">
+                    <Info size={16} strokeWidth={2.5} />
+                  </div>
+                  <div className="text-xs text-slate-600 sm:text-sm">
+                    <p>Data dan dokumen lama sudah tersimpan.</p>
+                    <p className="text-slate-500">Anda belum dapat mengubah atau mengajukan ulang.</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled
+                  className="flex h-12 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl bg-[#94A3B8] px-7 text-sm font-semibold text-white sm:w-auto"
+                >
+                  <span>Sedang Skorsing</span>
+                  <Lock size={15} className="shrink-0" />
+                </button>
+              </>
+            ) : isPostSuspensionReady ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FEF3C7] text-[#855B14]">
+                    <Info size={16} strokeWidth={2.5} />
+                  </div>
+                  <div className="text-xs text-slate-600 sm:text-sm">
+                    <p>Data dan dokumen lama tetap tersimpan.</p>
+                    <p className="text-slate-500">Tidak perlu mengisi atau mengunggah ulang.</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submitting || hasFileErrors}
+                  onClick={handleSubmitForm}
+                  className={`shadow-sm flex h-12 w-full min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white transition sm:w-auto ${
+                    submitting || hasFileErrors
+                      ? 'cursor-not-allowed bg-[#8592a3]'
+                      : 'cursor-pointer bg-[#03447E] hover:bg-[#063B69]'
+                  }`}
+                >
+                  <span>{submitting ? 'Mengirim pengajuan...' : 'Ajukan Ulang Yudisium'}</span>
+                  <Send size={16} className="shrink-0 rotate-45" />
+                </button>
+              </>
+            ) : isViewOnly ? (
               <>
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eef4ff] text-[#173b6d]">
@@ -1205,7 +1329,7 @@ export default function FormEditPengajuanPage() {
                     }`}
                   >
                     {footerState === 'error'
-                      ? 'Lengkapi semua field dan dokumen yang ditandai merah sebelum mengirimkan permohonan yudisium.'
+                      ? 'Lengkapi semua field dan dokumen yang ditandatai merah sebelum mengirimkan permohonan yudisium.'
                       : 'Pastikan Anda telah memeriksa kesesuaian berkas sebelum mengirimkan permohonan yudisium.'}
                   </p>
                 </div>

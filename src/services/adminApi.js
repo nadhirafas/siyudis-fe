@@ -1,31 +1,7 @@
 import { apiRequest, unwrap, unwrapList } from './api'
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-
-function unwrapListSafe(res) {
-  const payload = res?.data ?? res
-  if (Array.isArray(payload)) return payload
-  if (Array.isArray(payload?.data)) return payload.data
-  if (Array.isArray(payload?.data?.data)) return payload.data.data
-  return unwrapList(res)
-}
-
-function unwrapObject(res) {
-  const payload = res?.data ?? res
-  if (payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) {
-    return payload.data
-  }
-  return payload
-}
-
-function unsupportedEndpoint(fnName, endpoint) {
-  return Promise.reject(
-    new Error(`Endpoint ${endpoint} tidak ada di route:list BE untuk ${fnName}.`),
-  )
-}
-
 /* =========================================================
-   HELPER DOKUMEN & URL
+   HELPER DOKUMEN, ID & NORMALISASI
 ========================================================= */
 const getBackendOrigin = () => {
   const rawApiUrl = String(import.meta.env.VITE_API_URL || '').trim()
@@ -33,12 +9,44 @@ const getBackendOrigin = () => {
   return rawApiUrl.replace(/\/api\/?$/i, '').replace(/\/+$/, '')
 }
 
+const assertValidId = (id, label = 'ID') => {
+  if (id === undefined || id === null) {
+    throw new Error(`${label} tidak valid.`)
+  }
+  const normalized = String(id).trim()
+  if (!normalized || normalized.startsWith('ba-')) {
+    throw new Error(`${label} belum tersedia di server.`)
+  }
+  return encodeURIComponent(normalized)
+}
+
+const normalizePreviewPayload = (raw) => {
+  if (!raw) return { html: '', raw: null }
+  if (typeof raw === 'string') {
+    return { html: raw, raw }
+  }
+  const data = raw?.data && typeof raw.data === 'object' ? raw.data : raw
+  const html =
+    data?.html ??
+    data?.preview_html ??
+    data?.document_html ??
+    raw?.html ??
+    ''
+  return {
+    ...data,
+    html,
+    raw,
+  }
+}
+
 export const resolveDocumentUrl = (value) => {
   if (!value) return ''
+
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (!trimmed || trimmed === '-') return ''
     if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) return trimmed
+
     const cleanPath = trimmed.replace(/^\/+/, '')
     if (cleanPath.startsWith('api/')) {
       const origin = getBackendOrigin()
@@ -46,6 +54,7 @@ export const resolveDocumentUrl = (value) => {
     }
     return `/${cleanPath}`
   }
+
   if (typeof value === 'object') {
     const candidates = [
       value.dokumen_url,
@@ -64,243 +73,236 @@ export const resolveDocumentUrl = (value) => {
       if (resolved) return resolved
     }
   }
+
   return ''
 }
 
 /* =========================================================
-   REFERENSI
+   REFERENSI (KONSISTEN DENGAN APPROVER & SUPER ADMIN)
 ========================================================= */
-export const listProgramStudi = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/program-studi', { params }))
-
-export const listDosenPembimbing = async () =>
-  unwrapListSafe(await apiRequest('/dosen-pembimbing'))
+export const listProgramStudi = async () =>
+  unwrapList(await apiRequest('/program-studi'))
 
 /* =========================================================
-   ROLES & USERS (SUPER ADMIN)
+   SUPER ADMIN — Roles & Users  (Postman folder 15)
 ========================================================= */
-export const listRoles = async () => unwrapListSafe(await apiRequest('/admin/roles'))
+export const listRoles = async () =>
+  unwrapList(await apiRequest('/admin/roles'))
+
 export const listUsers = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/admin/users', { params: { limit: 200, ...params } }))
-export const getUser = async (id) => unwrap(await apiRequest(`/admin/users/${id}`))
-export const createUser = (body) => apiRequest('/admin/users', { method: 'POST', body })
-export const updateUser = (id, body) => apiRequest(`/admin/users/${id}`, { method: 'PUT', body })
-export const updateUserStatus = (id, body) =>
-  apiRequest(`/admin/users/${id}/status`, { method: 'PATCH', body })
-export const deleteUser = (id) => apiRequest(`/admin/users/${id}`, { method: 'DELETE' })
-export const listUserRiwayat = async (id, params = {}) =>
-  unwrapListSafe(await apiRequest(`/admin/users/${id}/riwayat`, { params }))
+  unwrapList(await apiRequest('/admin/users', { params: { limit: 200, ...params } }))
+
+export const createUser = (body) =>
+  apiRequest('/admin/users', { method: 'POST', body })
+
+export const updateUser = (id, body) =>
+  apiRequest(`/admin/users/${assertValidId(id, 'ID user')}`, { method: 'PUT', body })
+
+export const deleteUser = (id) =>
+  apiRequest(`/admin/users/${assertValidId(id, 'ID user')}`, { method: 'DELETE' })
 
 /* =========================================================
-   DOSEN PEMBIMBING (ADMIN)
+   SUPER ADMIN — Forms & Fields  (folder 11 & 12)
 ========================================================= */
-export const listAdminDosenPembimbing = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/admin/dosen-pembimbing', { params }))
-export const createDosenPembimbing = (body) =>
-  apiRequest('/admin/dosen-pembimbing', { method: 'POST', body })
-export const updateDosenPembimbing = (id, body) =>
-  apiRequest(`/admin/dosen-pembimbing/${id}`, { method: 'PATCH', body })
-export const deleteDosenPembimbing = (id) =>
-  apiRequest(`/admin/dosen-pembimbing/${id}`, { method: 'DELETE' })
+export const listForms = async () =>
+  unwrapList(await apiRequest('/admin/forms'))
 
-/* =========================================================
-   FORMS & FIELDS
-========================================================= */
-// Catatan: jika dipanggil dari halaman staf sebelum endpoint baca staf tersedia,
-// tangani 403 di caller agar pesan error tidak tertelan diam-diam.
-export const listForms = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/admin/forms', { params }))
-export const getForm = async (id) => unwrap(await apiRequest(`/admin/forms/${id}`))
-export const previewForm = async (id) => unwrap(await apiRequest(`/admin/forms/${id}/preview`))
-export const createForm = (body) => apiRequest('/admin/forms', { method: 'POST', body })
-export const updateForm = (id, body) => apiRequest(`/admin/forms/${id}`, { method: 'PUT', body })
-export const deleteForm = (id) => apiRequest(`/admin/forms/${id}`, { method: 'DELETE' })
+export const createForm = (body) =>
+  apiRequest('/admin/forms', { method: 'POST', body })
 
-export const listFields = async (formId, params = {}) => {
-  if (!formId) return []
-  return unwrapListSafe(await apiRequest(`/admin/forms/${formId}/fields`, { params }))
-}
+export const updateForm = (id, body) =>
+  apiRequest(`/admin/forms/${assertValidId(id, 'ID form')}`, { method: 'PUT', body })
+
+export const deleteForm = (id) =>
+  apiRequest(`/admin/forms/${assertValidId(id, 'ID form')}`, { method: 'DELETE' })
+
+export const listFields = async (formId) =>
+  unwrapList(await apiRequest(`/admin/forms/${assertValidId(formId, 'ID form')}/fields`))
+
 export const createField = (formId, body) =>
-  apiRequest(`/admin/forms/${formId}/fields`, { method: 'POST', body })
-export const updateField = (formId, fieldId, body) =>
-  apiRequest(`/admin/forms/${formId}/fields/${fieldId}`, { method: 'PATCH', body })
-export const deleteField = (formId, fieldId) =>
-  apiRequest(`/admin/forms/${formId}/fields/${fieldId}`, { method: 'DELETE' })
-
-/* =========================================================
-   PERIODE YUDISIUM / EVENTS
-========================================================= */
-export const listEvents = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/yudisium-events', { params }))
-
-// N3: endpoint detail event tidak ada di BE (hanya index)
-export function getEvent(id) {
-  return unsupportedEndpoint('getEvent', `GET /yudisium-events/${id}`)
-}
-
-export const createEvent = async (body) =>
-  unwrapObject(await apiRequest('/admin/events', { method: 'POST', body }))
-export const updateEvent = async (id, body) =>
-  unwrapObject(await apiRequest(`/admin/events/${id}`, { method: 'PUT', body }))
-export const deleteEvent = (id) => apiRequest(`/admin/events/${id}`, { method: 'DELETE' })
-
-/* =========================================================
-   TEMPLATE BERITA ACARA
-========================================================= */
-export const getBeritaAcaraTemplate = async (prodiId) =>
-  unwrap(await apiRequest(`/admin/program-studi/${prodiId}/berita-acara-template`))
-export const updateBeritaAcaraTemplate = (prodiId, template) =>
-  apiRequest(`/admin/program-studi/${prodiId}/berita-acara-template`, {
-    method: 'PUT',
-    body: { template },
-  })
-export const previewBeritaAcaraTemplate = (prodiId, body = {}) =>
-  apiRequest(`/admin/program-studi/${prodiId}/berita-acara-template/preview`, {
+  apiRequest(`/admin/forms/${assertValidId(formId, 'ID form')}/fields`, {
     method: 'POST',
     body,
   })
 
+export const updateField = (formId, fieldId, body) =>
+  apiRequest(
+    `/admin/forms/${assertValidId(formId, 'ID form')}/fields/${assertValidId(fieldId, 'ID field')}`,
+    { method: 'PATCH', body }
+  )
+
+export const deleteField = (formId, fieldId) =>
+  apiRequest(
+    `/admin/forms/${assertValidId(formId, 'ID form')}/fields/${assertValidId(fieldId, 'ID field')}`,
+    { method: 'DELETE' }
+  )
+
 /* =========================================================
-   PENGAJUAN & PENILAIAN (STAF AKADEMIK)
+   PERIODE YUDISIUM / EVENTS
+========================================================= */
+export const listEvents = async (params) =>
+  unwrapList(await apiRequest('/yudisium-events', { params }))
+
+export const getEvent = async (id) =>
+  unwrap(await apiRequest(`/yudisium-events/${assertValidId(id, 'ID event')}`))
+
+export const createEvent = (body) =>
+  apiRequest('/staf-akademik/yudisium-events', { method: 'POST', body })
+
+export const updateEvent = (id, body) =>
+  apiRequest(`/staf-akademik/yudisium-events/${assertValidId(id, 'ID event')}`, {
+    method: 'PATCH',
+    body,
+  })
+
+export const deleteEvent = (id) =>
+  apiRequest(`/admin/events/${assertValidId(id, 'ID event')}`, { method: 'DELETE' })
+
+/* =========================================================
+   SUPER ADMIN — Template Berita Acara  (folder 14)
+========================================================= */
+export const getBeritaAcaraTemplate = async (prodiId) =>
+  unwrap(
+    await apiRequest(
+      `/admin/program-studi/${assertValidId(prodiId, 'ID program studi')}/berita-acara-template`
+    )
+  )
+
+export const updateBeritaAcaraTemplate = (prodiId, template) =>
+  apiRequest(
+    `/admin/program-studi/${assertValidId(prodiId, 'ID program studi')}/berita-acara-template`,
+    {
+      method: 'PUT',
+      body: { template },
+    }
+  )
+
+/* =========================================================
+   ADMIN (Staf Akademik) — Pengajuan  (folder 4)
 ========================================================= */
 export const listPengajuanStaf = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/staf-akademik/pengajuan', { params: { limit: 200, ...params } }))
+  unwrapList(
+    await apiRequest('/staf-akademik/pengajuan', { params: { limit: 200, ...params } })
+  )
 
 export const getPengajuanStaf = async (id) => {
-  const res = unwrap(await apiRequest(`/staf-akademik/pengajuan/${id}`))
-  return unwrapObject(res)
+  const res = unwrap(
+    await apiRequest(`/staf-akademik/pengajuan/${assertValidId(id, 'ID pengajuan')}`)
+  )
+  return res?.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : res
 }
 
-export const kembalikanPengajuan = (id, catatanOrPayload) => {
-  const body =
-    typeof catatanOrPayload === 'object' && catatanOrPayload !== null
-      ? catatanOrPayload
-      : { catatan: catatanOrPayload }
-  return apiRequest(`/staf-akademik/pengajuan/${id}/kembalikan`, { method: 'POST', body })
-}
+export const kembalikanPengajuan = (id, catatan) =>
+  apiRequest(`/staf-akademik/pengajuan/${assertValidId(id, 'ID pengajuan')}/kembalikan`, {
+    method: 'POST',
+    body: { catatan },
+  })
 
-export function uploadDokumenStaf() {
-  return unsupportedEndpoint('uploadDokumenStaf', 'POST /staf-akademik/dokumen/upload')
-}
-
-export const uploadDokumenUploadEndpoint = async (file) => {
+export const uploadDokumenStaf = async (file) => {
   if (!(file instanceof File) || file.size === 0) {
     throw new Error('Berkas tidak valid atau kosong. Silakan pilih ulang berkas.')
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
+
+  const MAX_SIZE_BYTES = 5 * 1024 * 1024 // 5 MB
+  if (file.size > MAX_SIZE_BYTES) {
     throw new Error(`Ukuran file "${file.name}" melebihi batas maksimal 5 MB.`)
   }
+
   const fd = new FormData()
   fd.append('file', file, file.name)
+
   const rawRes = unwrap(
-    await apiRequest('/uploads', { method: 'POST', formData: fd, timeoutMs: 60000 }),
+    await apiRequest('/uploads', {
+      method: 'POST',
+      formData: fd,
+    })
   )
-  const data = unwrapObject(rawRes)
-  return data?.file_path ?? data?.dokumen_url ?? data?.file_url ?? data?.url ?? data?.path ?? ''
+  const data = rawRes?.data && typeof rawRes.data === 'object' ? rawRes.data : rawRes
+
+  return (
+    data?.file_path ??
+    data?.dokumen_url ??
+    data?.file_url ??
+    data?.url ??
+    data?.path ??
+    data?.data?.file_path ??
+    data?.data?.dokumen_url ??
+    data?.data?.file_url ??
+    data?.data?.path ??
+    ''
+  )
 }
 
-export const updateFieldValuesStaf = (id, fieldValuesOrPayload) => {
-  const body = Array.isArray(fieldValuesOrPayload)
-    ? { field_values: fieldValuesOrPayload }
-    : fieldValuesOrPayload
-  return apiRequest(`/staf-akademik/pengajuan/${id}/field-values`, { method: 'PATCH', body })
-}
-
-export const savePenilaian = (id, body) => {
-  const { is_skorsing: _ignored, ...cleanPayload } = body || {}
-  return apiRequest(`/staf-akademik/pengajuan/${id}/penilaian`, {
-    method: 'PUT',
-    body: cleanPayload,
+export const updateFieldValuesStaf = (id, field_values) =>
+  apiRequest(`/staf-akademik/pengajuan/${assertValidId(id, 'ID pengajuan')}/field-values`, {
+    method: 'PATCH',
+    body: { field_values },
   })
-}
 
-export const checklistAkhir = (id, payload = {}) =>
-  apiRequest(`/staf-akademik/pengajuan/${id}/checklist`, { method: 'POST', body: payload })
+export const savePenilaian = (id, body) =>
+  apiRequest(`/staf-akademik/pengajuan/${assertValidId(id, 'ID pengajuan')}/penilaian`, {
+    method: 'PUT',
+    body,
+  })
 
-/* =========================================================
-   DASHBOARD & NOTIFIKASI (STAF AKADEMIK)
-========================================================= */
-export const getStafDashboard = async (params = {}) =>
-  unwrap(await apiRequest('/staf-akademik/dashboard', { params }))
-export const listNotifikasiStaf = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/staf-akademik/notifikasi', { params }))
-export const kirimUlangNotifikasiStaf = (notificationLogId) =>
-  apiRequest(`/staf-akademik/notifikasi/${notificationLogId}/kirim-ulang`, { method: 'POST' })
+export const checklistAkhir = (id) =>
+  apiRequest(`/staf-akademik/pengajuan/${assertValidId(id, 'ID pengajuan')}/checklist`, {
+    method: 'POST',
+  })
 
 /* =========================================================
-   RIWAYAT PERUBAHAN
+   SUPER ADMIN — Riwayat Perubahan  (GET /admin/riwayat)
 ========================================================= */
 export const listRiwayat = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/admin/riwayat', { params: { limit: 500, ...params } }))
-export const getRiwayatDetail = async (id) => unwrap(await apiRequest(`/admin/riwayat/${id}`))
+  unwrapList(await apiRequest('/admin/riwayat', { params: { limit: 500, ...params } }))
+
 export const getRiwayatRingkasan = async (params = {}) =>
   unwrap(await apiRequest('/admin/riwayat/ringkasan', { params }))
 
 /* =========================================================
-   BERITA ACARA (STAF AKADEMIK & PDF)
+   ADMIN (Staf Akademik) — Berita Acara (KONTRAK BERSAMA)
 ========================================================= */
-export const listBeritaAcaraStaf = async (params = {}) =>
-  unwrapListSafe(await apiRequest('/staf-akademik/berita-acara', { params }))
+export const createBeritaAcaraDraft = async (body = {}) =>
+  unwrap(await apiRequest('/staf-akademik/berita-acara', { method: 'POST', body }))
 
-export const getBeritaAcaraStaf = async (id) =>
-  unwrapObject(await apiRequest(`/staf-akademik/berita-acara/${id}`))
-
-export const createBeritaAcaraStaf = async (payload = {}) =>
-  unwrapObject(await apiRequest('/staf-akademik/berita-acara', { method: 'POST', body: payload }))
-
-export const createBeritaAcaraDraft = createBeritaAcaraStaf
-
-export const kirimDraftBeritaAcara = async (id, payload) => {
-  if (!id) {
-    throw new Error('ID Berita Acara tidak valid untuk mengirim draft.')
-  }
-  const options = { method: 'POST' }
-  if (payload && typeof payload === 'object') {
-    options.body = payload
-  }
-  return unwrapObject(await apiRequest(`/staf-akademik/berita-acara/${id}/kirim-draft`, options))
-}
-
-export const ajukanBeritaAcara = async (id, payload) => {
-  if (!id) {
-    throw new Error('ID Berita Acara tidak valid untuk mengajukan ke Kaprodi.')
-  }
-  const options = { method: 'POST' }
-  if (payload && typeof payload === 'object') {
-    options.body = payload
-  }
-  return unwrapObject(await apiRequest(`/staf-akademik/berita-acara/${id}/ajukan`, options))
-}
-
-export const getCatatanBeritaAcaraStaf = async (id) =>
-  unwrapObject(await apiRequest(`/staf-akademik/berita-acara/${id}/catatan`))
-
-export const getCatatanBeritaAcara = getCatatanBeritaAcaraStaf
-
-export const updateBeritaAcaraMeta = (id, meta = {}) =>
-  apiRequest(`/staf-akademik/berita-acara/${id}`, {
-    method: 'PATCH',
-    body: {
-      nomor_surat: meta.nomor_surat ?? '',
-      tanggal_surat: meta.tanggal_surat ?? '',
-      periode: meta.periode ?? '',
-    },
-  })
-
-export const skorsingBeritaAcara = (id, payload) =>
-  apiRequest(`/staf-akademik/berita-acara/${id}/skorsing`, { method: 'POST', body: payload })
-
-export const previewBeritaAcara = async (id) =>
-  unwrapObject(
-    await apiRequest(`/berita-acara/${id}/preview`, { method: 'GET', timeoutMs: 60000 }),
+export const kirimDraftBeritaAcara = async (id, body = {}) =>
+  unwrap(
+    await apiRequest(
+      `/staf-akademik/berita-acara/${assertValidId(id, 'ID Berita Acara')}/kirim-draft`,
+      {
+        method: 'POST',
+        body,
+      }
+    )
   )
 
-export const exportBeritaAcara = async (id) => {
-  const payload = await apiRequest(`/berita-acara/${id}/export`, {
-    method: 'GET',
-    responseType: 'blob',
-    timeoutMs: 90000,
-  })
-  if (payload instanceof Blob) return payload
-  return new Blob([payload], { type: 'application/pdf' })
+export const ajukanBeritaAcara = async (id, body = {}) => {
+  if (!id || String(id).trim().startsWith('ba-')) {
+    return createBeritaAcaraDraft(body)
+  }
+  return unwrap(
+    await apiRequest(
+      `/staf-akademik/berita-acara/${assertValidId(id, 'ID Berita Acara')}/ajukan`,
+      {
+        method: 'POST',
+        body,
+      }
+    )
+  )
 }
+
+export const updateBeritaAcaraMeta = (id, body) =>
+  apiRequest(`/staf-akademik/berita-acara/${assertValidId(id, 'ID Berita Acara')}`, {
+    method: 'PATCH',
+    body,
+  })
+
+export const previewBeritaAcara = async (id) => {
+  const raw = await apiRequest(`/berita-acara/${assertValidId(id, 'ID Berita Acara')}/preview`)
+  return normalizePreviewPayload(unwrap(raw))
+}
+
+export const exportBeritaAcara = (id) =>
+  apiRequest(`/berita-acara/${assertValidId(id, 'ID Berita Acara')}/export`, {
+    responseType: 'blob',
+  })

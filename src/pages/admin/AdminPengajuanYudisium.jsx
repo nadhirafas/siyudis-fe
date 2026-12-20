@@ -65,6 +65,7 @@ import {
 } from '../../services/normalize'
 
 const PAGE_SIZE = 10
+const DRAFTS_STORAGE_KEY = 'ba_student_drafts_v1'
 
 const PREDIKAT_OPTIONS = [
   'Dengan Pujian (Cumlaude)',
@@ -521,7 +522,7 @@ function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfile
   return (
     <div className="absolute right-0 top-[52px] z-50 w-[260px] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xl">
       <div className="flex flex-col items-center px-5 pb-4 pt-5">
-        <ProfileAvatar photo={user?.avatar} size="large" />
+        <ProfileAvatar photo={user?.avatar || user?.photo} size="large" />
         <p className="mt-3 max-w-[220px] truncate text-center text-[14px] font-bold text-[#0F172A]">
           {displayName}
         </p>
@@ -1133,7 +1134,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
 
   const readCachedDraftForStudent = (id) => {
     try {
-      const stored = window.localStorage.getItem('ba_student_drafts_v1')
+      const stored = window.localStorage.getItem(DRAFTS_STORAGE_KEY)
       if (!stored) return {}
       const parsed = JSON.parse(stored)
       return parsed?.[String(id)] || parsed?.[id] || {}
@@ -1144,11 +1145,7 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
 
   const submitPenilaianToBackend = async (predikatVal, ipkVal) => {
     const trimmedPredikat = String(predikatVal || '').trim()
-    const rawPenilaian =
-      raw?.penilaian ||
-      raw?.data_penilaian ||
-      raw ||
-      {}
+    const rawPenilaian = raw?.penilaian || raw?.data_penilaian || raw || {}
     const cachedDraft = readCachedDraftForStudent(studentId)
     const answersList = detail?.allAnswers || detail?.answers || []
 
@@ -1225,7 +1222,13 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
       status_bebas_pelanggaran: statusBebasPelanggaran,
     }
 
-    const effectiveIpk = pickVal(ipkVal, detail?.ipk, editForm?.ipk, rawPenilaian?.ipk, cachedDraft?.ipk)
+    const effectiveIpk = pickVal(
+      ipkVal,
+      detail?.ipk,
+      editForm?.ipk,
+      rawPenilaian?.ipk,
+      cachedDraft?.ipk
+    )
     if (effectiveIpk !== '') {
       const numericIpk = Number(String(effectiveIpk).replace(',', '.'))
       if (!Number.isNaN(numericIpk)) {
@@ -2032,7 +2035,7 @@ export default function AdminPengajuanYudisium() {
 
   const [user] = useState(() => getUser())
   const [profileOpen, setProfileOpen] = useState(false)
-  const displayName = user?.nama || 'Staf Akademik'
+  const displayName = user?.nama || user?.name || 'Staf Akademik'
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -2226,7 +2229,7 @@ export default function AdminPengajuanYudisium() {
               onClick={() => setProfileOpen(!profileOpen)}
               className="flex items-center gap-2 rounded-xl p-1 transition hover:bg-[#F8FAFC] sm:gap-2.5 sm:p-1.5"
             >
-              <ProfileAvatar photo={user?.avatar} />
+              <ProfileAvatar photo={user?.avatar || user?.photo} />
               <span className="hidden max-w-[200px] truncate text-[12px] font-bold text-[#1E293B] sm:inline">
                 {displayName}
               </span>

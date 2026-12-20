@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate as useRouterNavigate } from 'react-router-dom'
 import { useAreaNavigate } from '../../components/useAreaNavigate'
 import {
@@ -16,7 +16,7 @@ import {
 import Sidebar from '../../components/Sidebar'
 import { getUser, clearUser, logout } from '../../services/auth'
 import { api, errorMessage } from '../../services/api'
-import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminAPI'
+import { listPengajuanStaf, listProgramStudi, listEvents } from '../../services/adminApi'
 import { normalizePengajuan, normalizeProdi } from '../../services/normalize'
 
 const VERIFY_STATUSES = ['submitted', 'checking_akademik', 'student_revision_requested']
@@ -119,17 +119,45 @@ function computeStats(items, prodis) {
     inBA: list.filter((p) => p.beritaAcaraId).length,
   })
 
+  // Selalu masukkan seluruh prodi dari master list agar tetap tampil walaupun 0 / 0 / 0
   const byProdi = new Map()
-  prodis.forEach((p) => byProdi.set(String(p.id), { id: p.id, name: p.kode || p.nama, list: [] }))
-  items.forEach((p) => {
-    const key = String(p.prodiId ?? p.prodiKode)
-    if (!byProdi.has(key)) byProdi.set(key, { id: p.prodiId ?? key, name: p.prodiKode, list: [] })
-    byProdi.get(key).list.push(p)
+  prodis.forEach((p) => {
+    const key = p.id !== undefined && p.id !== null ? String(p.id) : String(p.kode || p.nama)
+    byProdi.set(key, {
+      id: p.id ?? key,
+      name: p.kode || p.nama || 'Prodi',
+      list: [],
+    })
   })
 
-  const prodiList = [...byProdi.values()]
-    .filter((g) => g.list.length > 0)
-    .map((g) => ({ id: g.id, name: g.name, ...summarize(g.list) }))
+  items.forEach((p) => {
+    const byIdKey = p.prodiId !== undefined && p.prodiId !== null ? String(p.prodiId) : ''
+    const matchedEntry =
+      (byIdKey && byProdi.get(byIdKey)) ||
+      [...byProdi.values()].find(
+        (g) => String(g.name).toLowerCase() === String(p.prodiKode || '').toLowerCase()
+      )
+
+    if (matchedEntry) {
+      matchedEntry.list.push(p)
+    } else {
+      const fallbackKey = byIdKey || String(p.prodiKode || 'lainnya')
+      if (!byProdi.has(fallbackKey)) {
+        byProdi.set(fallbackKey, {
+          id: p.prodiId ?? fallbackKey,
+          name: p.prodiKode || 'Prodi',
+          list: [],
+        })
+      }
+      byProdi.get(fallbackKey).list.push(p)
+    }
+  })
+
+  const prodiList = [...byProdi.values()].map((g) => ({
+    id: g.id,
+    name: g.name,
+    ...summarize(g.list),
+  }))
 
   const activeDraftProdis = prodiList.filter((p) => p.total - p.inBA > 0)
   const readyProdisCount = activeDraftProdis.filter(
@@ -158,6 +186,7 @@ async function fetchStafDashboardSummary() {
 function AdminDashboard() {
   const navigate = useAreaNavigate()
   const routerNavigate = useRouterNavigate()
+  const profileRef = useRef(null)
 
   const [user] = useState(() => getUser())
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -169,6 +198,24 @@ function AdminDashboard() {
   const [activeEvent, setActiveEvent] = useState(null)
 
   const displayName = user?.nama || user?.name || 'Staf Akademik'
+  const profilePhoto = user?.avatar || user?.photo
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false)
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setProfileOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -211,13 +258,10 @@ function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
-      {/* SIDEBAR */}
       <Sidebar admin isOpen={sidebarOpen} onClose={setSidebarOpen} />
 
-      {/* MAIN CONTENT */}
       <div className="min-h-screen lg:ml-[295px]">
-        {/* HEADER */}
-        <header className="sticky top-0 z-30 flex h-[72px] lg:h-[82px] items-center justify-between border-b border-slate-100 bg-white px-4 sm:px-8">
+        <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-slate-100 bg-white px-4 sm:px-8 lg:h-[82px]">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -229,32 +273,31 @@ function AdminDashboard() {
             </button>
 
             <div className="min-w-0">
-              <h1 className="truncate text-[18px] sm:text-[23px] lg:text-[25px] font-bold leading-tight text-[#111111]">
+              <h1 className="truncate text-[18px] font-bold leading-tight text-[#111111] sm:text-[23px] lg:text-[25px]">
                 Dashboard Staff Administrasi
               </h1>
 
-              <p className="hidden sm:block mt-0.5 text-[12px] text-[#687588]">
+              <p className="mt-0.5 hidden truncate text-[12px] text-[#687588] sm:block">
                 Sistem Informasi Yudisium Terpadu DTEDI SV UGM
               </p>
             </div>
           </div>
 
-          {/* PROFILE */}
-          <div className="relative shrink-0">
+          <div ref={profileRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setProfileOpen((value) => !value)}
-              className="flex items-center gap-2.5 rounded-full p-1 sm:rounded-xl sm:px-2 sm:py-1.5 transition hover:bg-gray-50"
+              className="flex items-center gap-2.5 rounded-full p-1 transition hover:bg-gray-50 sm:rounded-xl sm:px-2 sm:py-1.5"
             >
-              <ProfileAvatar photo={user?.avatar} name={displayName} />
+              <ProfileAvatar photo={profilePhoto} name={displayName} />
 
-              <span className="hidden md:inline max-w-[210px] truncate text-[14px] font-bold text-[#111111]">
+              <span className="hidden max-w-[210px] truncate text-[14px] font-bold text-[#111111] md:inline">
                 {displayName}
               </span>
 
               <ChevronDown
                 size={16}
-                className={`hidden md:block text-[#667085] transition-transform ${
+                className={`hidden text-[#667085] transition-transform md:block ${
                   profileOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -263,34 +306,33 @@ function AdminDashboard() {
             {profileOpen && (
               <ProfileDropdown
                 user={user}
+                photo={profilePhoto}
                 displayName={displayName}
                 handleLogout={handleLogout}
                 setProfileOpen={setProfileOpen}
+                onOpenProfile={() => navigate('/profile')}
               />
             )}
           </div>
         </header>
 
-        {/* CONTENT */}
-        <main className="px-4 sm:px-7 py-6 sm:py-7">
-          {/* WELCOME BANNER */}
-          <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#174A7C] to-[#3B6498] px-6 sm:px-10 py-6 sm:py-8 text-white shadow-sm">
+        <main className="px-4 py-6 sm:px-7 sm:py-7">
+          <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#174A7C] to-[#3B6498] px-6 py-6 text-white shadow-sm sm:px-10 sm:py-8">
             <div className="absolute -right-8 -top-14 h-32 w-32 rounded-full bg-white/5" />
             <div className="absolute -right-16 top-5 h-32 w-32 rounded-full bg-white/5" />
-            <div className="absolute right-20 -top-10 h-28 w-28 rounded-full bg-white/[0.04]" />
+            <div className="absolute -top-10 right-20 h-28 w-28 rounded-full bg-white/[0.04]" />
 
             <div className="relative z-10">
-              <h2 className="text-[22px] sm:text-[28px] lg:text-[30px] font-bold leading-snug">
+              <h2 className="text-[22px] font-bold leading-snug sm:text-[28px] lg:text-[30px]">
                 Selamat Datang, {displayName}!
               </h2>
 
-              <p className="mt-2 sm:mt-3 text-[13px] sm:text-[16px] leading-relaxed text-white/95">
+              <p className="mt-2 text-[13px] leading-relaxed text-white/95 sm:mt-3 sm:text-[16px]">
                 Pusat kendali dan layanan terpadu pendaftaran yudisium Sarjana Terapan DTEDI SV UGM.
               </p>
             </div>
           </section>
 
-          {/* PERIODE YUDISIUM BANNER */}
           {!loading && (
             <PeriodeBanner
               activeEvent={activeEvent}
@@ -311,7 +353,7 @@ function AdminDashboard() {
           ) : hasSubmission ? (
             <ActiveDashboard navigate={navigate} stats={stats} />
           ) : (
-            <EmptyDashboard navigate={navigate} />
+            <EmptyDashboard navigate={navigate} stats={stats} />
           )}
         </main>
       </div>
@@ -376,20 +418,17 @@ function ActiveDashboard({ navigate, stats }) {
 
   return (
     <>
-      {/* RINGKASAN ANTREAN */}
-      <section className="mt-5 rounded-2xl bg-white p-4 sm:p-5 shadow-[0_5px_15px_rgba(0,0,0,0.06)]">
-        {/* TITLE */}
-        <div className="flex items-center gap-3 px-1 sm:px-3 py-1">
+      <section className="mt-5 rounded-2xl bg-white p-4 shadow-[0_5px_15px_rgba(0,0,0,0.06)] sm:p-5">
+        <div className="flex items-center gap-3 px-1 py-1 sm:px-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF6FF] text-[#06447B]">
             <ClipboardList size={20} />
           </div>
 
-          <h2 className="text-[16px] sm:text-[17px] font-bold text-[#151C2D]">
+          <h2 className="text-[16px] font-bold text-[#151C2D] sm:text-[17px]">
             Ringkasan Antrean Yudisium Aktif
           </h2>
         </div>
 
-        {/* SUMMARY CARDS */}
         <div className="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-3">
           <SummaryCard
             type="warning"
@@ -421,25 +460,9 @@ function ActiveDashboard({ navigate, stats }) {
           />
         </div>
 
-        {/* PROGRAM STUDY */}
-        {prodi.length > 0 && (
-          <div className="mt-5 grid grid-cols-1 gap-3 rounded-xl bg-[#F8FAFC] p-3 md:grid-cols-2 xl:grid-cols-4">
-            {prodi.map((p) => (
-              <ProgramCard
-                key={p.name}
-                name={p.name}
-                total={`${p.total} Pengajuan`}
-                verify={String(p.verify)}
-                waiting={String(p.waiting + p.confirmed)}
-                finish={String(p.final)}
-                onClick={() => navigate('/admin/pengajuan-yudisium')}
-              />
-            ))}
-          </div>
-        )}
+        <ProdiGrid prodi={prodi} onClick={() => navigate('/admin/pengajuan-yudisium')} />
 
-        {/* FOOTER SUMMARY */}
-        <div className="mt-4 flex flex-col gap-4 px-1 sm:px-2 pb-1 xl:flex-row xl:items-center xl:justify-between">
+        <div className="mt-4 flex flex-col gap-4 px-1 pb-1 sm:px-2 xl:flex-row xl:items-center xl:justify-between">
           <p className="text-[12px] leading-5 text-[#687588]">
             Total {all.total} berkas mahasiswa: {all.verify} verifikasi berkas, {totalInDraft}{' '}
             terkumpul dalam {activeDraftProdiCount} Draft Berita Acara Prodi ({all.final} mahasiswa
@@ -457,7 +480,6 @@ function ActiveDashboard({ navigate, stats }) {
         </div>
       </section>
 
-      {/* STATUS */}
       <section className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
         <StatusCard
           title="STATUS PENGAJUAN"
@@ -486,7 +508,6 @@ function ActiveDashboard({ navigate, stats }) {
         />
       </section>
 
-      {/* QUICK ACCESS */}
       <QuickAccess navigate={navigate} stats={stats} />
     </>
   )
@@ -496,25 +517,32 @@ function ActiveDashboard({ navigate, stats }) {
    EMPTY DASHBOARD
 ========================================================= */
 
-function EmptyDashboard({ navigate }) {
+function EmptyDashboard({ navigate, stats }) {
+  const prodi = stats?.prodi ?? []
+
   return (
     <>
-      {/* EMPTY STATE */}
-      <section className="mt-5 flex min-h-[300px] sm:min-h-[330px] flex-col items-center justify-center rounded-2xl bg-white px-5 sm:px-8 py-9 sm:py-10 text-center shadow-[0_5px_15px_rgba(0,0,0,0.06)]">
-        <div className="relative flex h-20 w-20 sm:h-24 sm:w-24 items-center justify-center rounded-2xl border-2 border-dashed border-[#B8D8FF] bg-[#F8FBFF]">
+      <section className="mt-5 flex min-h-[280px] flex-col items-center justify-center rounded-2xl bg-white px-5 py-9 text-center shadow-[0_5px_15px_rgba(0,0,0,0.06)] sm:min-h-[310px] sm:px-8 sm:py-10">
+        <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-dashed border-[#B8D8FF] bg-[#F8FBFF] sm:h-24 sm:w-24">
           <FileText size={36} strokeWidth={1.8} className="text-[#06447B]" />
 
           <span className="absolute -right-1 -top-1 h-4 w-4 rounded-full bg-[#F59E0B]" />
         </div>
 
-        <h2 className="mt-5 text-[21px] sm:text-[27px] font-bold text-[#151C2D]">
+        <h2 className="mt-5 text-[21px] font-bold text-[#151C2D] sm:text-[27px]">
           Belum Ada Pengajuan Yudisium Masuk
         </h2>
 
-        <p className="mt-2 max-w-[700px] text-[13px] sm:text-[15px] leading-6 text-[#687588]">
+        <p className="mt-2 max-w-[700px] text-[13px] leading-6 text-[#687588] sm:text-[15px]">
           Belum ada berkas yudisium mahasiswa yang masuk untuk diverifikasi pada periode ini. Daftar
           berkas akan tampil di sini begitu mahasiswa mengirimkan pengajuan.
         </p>
+
+        <ProdiGrid
+          prodi={prodi}
+          onClick={() => navigate('/admin/pengajuan-yudisium')}
+          className="mt-6 w-full max-w-[920px]"
+        />
 
         <button
           type="button"
@@ -526,7 +554,6 @@ function EmptyDashboard({ navigate }) {
         </button>
       </section>
 
-      {/* EMPTY STATUS */}
       <section className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
         <StatusCard
           title="STATUS PENGAJUAN"
@@ -547,8 +574,7 @@ function EmptyDashboard({ navigate }) {
         />
       </section>
 
-      {/* QUICK ACCESS */}
-      <QuickAccess navigate={navigate} empty />
+      <QuickAccess navigate={navigate} stats={stats} empty />
     </>
   )
 }
@@ -567,7 +593,7 @@ function QuickAccess({ navigate, stats, empty = false }) {
         <div className="flex items-center gap-3">
           <div className="h-7 w-2 rounded-full bg-[#03447E]" />
 
-          <h2 className="text-[18px] sm:text-[19px] font-bold text-[#111827]">
+          <h2 className="text-[18px] font-bold text-[#111827] sm:text-[19px]">
             Akses Cepat Layanan
           </h2>
         </div>
@@ -605,6 +631,28 @@ function QuickAccess({ navigate, stats, empty = false }) {
 /* =========================================================
    COMPONENTS
 ========================================================= */
+
+function ProdiGrid({ prodi = [], onClick, className = '' }) {
+  if (!Array.isArray(prodi) || prodi.length === 0) return null
+
+  return (
+    <div
+      className={`mt-5 grid grid-cols-1 gap-3 rounded-xl bg-[#F8FAFC] p-3 md:grid-cols-2 xl:grid-cols-4 ${className}`}
+    >
+      {prodi.map((p) => (
+        <ProgramCard
+          key={p.id ?? p.name}
+          name={p.name}
+          total={`${p.total} Pengajuan`}
+          verify={String(p.verify)}
+          waiting={String(p.waiting + p.confirmed)}
+          finish={String(p.final)}
+          onClick={onClick}
+        />
+      ))}
+    </div>
+  )
+}
 
 function SummaryCard({ type, badge, title, description }) {
   const styles = {
@@ -654,10 +702,10 @@ function ProgramCard({ name, total, verify, waiting, finish, onClick }) {
       onClick={onClick}
       className="w-full rounded-xl border border-[#E0E6EE] bg-white px-3 py-3 text-left transition hover:border-[#B9D7FF] hover:shadow-xs"
     >
-      <div className="flex items-center justify-between">
-        <span className="text-[12px] font-bold text-[#26354A]">{name}</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[12px] font-bold text-[#26354A]">{name}</span>
 
-        <span className="rounded-full bg-[#F0F5FA] px-2.5 py-1 text-[9px] font-bold text-[#06447B]">
+        <span className="shrink-0 rounded-full bg-[#F0F5FA] px-2.5 py-1 text-[9px] font-bold text-[#06447B]">
           {total}
         </span>
       </div>
@@ -706,9 +754,9 @@ function StatusCard({ title, icon, value, badge, badgeType, description, action,
       <h3 className="mt-4 text-[21px] font-bold text-[#151C2D]">{value}</h3>
 
       <span
-        className={`mt-3 inline-flex rounded-full border px-3 py-1 text-[10px] font-semibold ${badgeStyles[badgeType]}`}
+        className={`mt-3 inline-flex items-center rounded-full border px-3 py-1 text-[10px] font-semibold ${badgeStyles[badgeType]}`}
       >
-        <span className="mr-2 mt-[3px] h-1.5 w-1.5 rounded-full bg-current" />
+        <span className="mr-2 h-1.5 w-1.5 rounded-full bg-current" />
         {badge}
       </span>
 
@@ -778,9 +826,9 @@ function QuickServiceCard({
   )
 }
 
-// =========================================================
-// PROFILE
-// =========================================================
+/* =========================================================
+   PROFILE
+========================================================= */
 
 function ProfileAvatar({ photo, name = '', size = 'normal' }) {
   const [imgError, setImgError] = useState(false)
@@ -803,7 +851,7 @@ function ProfileAvatar({ photo, name = '', size = 'normal' }) {
   return (
     <div
       className={`flex items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
-        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 sm:h-10 sm:w-10 text-sm'
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 text-sm sm:h-10 sm:w-10'
       }`}
     >
       {initial}
@@ -811,36 +859,39 @@ function ProfileAvatar({ photo, name = '', size = 'normal' }) {
   )
 }
 
-function ProfileDropdown({ user, displayName, handleLogout, setProfileOpen }) {
-  const routerNavigate = useRouterNavigate()
+function ProfileDropdown({
+  user,
+  photo,
+  displayName,
+  handleLogout,
+  setProfileOpen,
+  onOpenProfile,
+}) {
   const email = user?.email || user?.email_ugm || ''
 
   return (
-    <div className="absolute right-0 top-[56px] sm:top-[65px] z-50 w-[300px] sm:w-[340px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)]">
+    <div className="absolute right-0 top-[56px] z-50 w-[300px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)] sm:top-[65px] sm:w-[340px]">
       {email && (
         <div className="border-b border-[#EDF0F4] px-5 py-2.5 text-center">
           <p className="truncate text-[11px] font-medium text-[#687588]">{email}</p>
         </div>
       )}
 
-      {/* PROFILE HEADER */}
-      <div className="flex flex-col items-center px-5 pt-5 pb-5">
-        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+      <div className="flex flex-col items-center px-5 pb-5 pt-5">
+        <ProfileAvatar photo={photo} name={displayName} size="large" />
 
-        <p className="mt-4 max-w-[260px] sm:max-w-[290px] truncate text-center text-[17px] sm:text-[18px] font-extrabold text-[#111827]">
+        <p className="mt-4 max-w-[260px] truncate text-center text-[17px] font-extrabold text-[#111827] sm:max-w-[290px] sm:text-[18px]">
           {displayName}
         </p>
       </div>
 
-      {/* PEMBATAS */}
       <div className="h-px bg-[#EDF0F4]" />
 
-      {/* PROFIL SAYA */}
       <button
         type="button"
         onClick={() => {
           setProfileOpen(false)
-          routerNavigate('/profile')
+          onOpenProfile()
         }}
         className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
       >
@@ -854,10 +905,8 @@ function ProfileDropdown({ user, displayName, handleLogout, setProfileOpen }) {
         </div>
       </button>
 
-      {/* PEMBATAS */}
       <div className="mx-5 h-px bg-[#EDF0F4]" />
 
-      {/* LOGOUT */}
       <button
         type="button"
         onClick={handleLogout}

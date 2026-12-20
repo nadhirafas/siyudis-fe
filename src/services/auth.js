@@ -1,7 +1,8 @@
-import { apiRequest } from './api'
-
-const API_URL = import.meta.env.VITE_API_URL
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const MULTI_ROLE_ALLOWED = new Set(['super_admin', 'staf_akademik'])
+
+const USER_STORAGE_KEY = 'siyudis_user'
+const TOKEN_STORAGE_KEY = 'siyudis_token'
 
 export const DASHBOARD_BY_CATEGORY = {
   mahasiswa: '/dashboard',
@@ -10,6 +11,30 @@ export const DASHBOARD_BY_CATEGORY = {
   kaprodi: '/kaprodi/dashboard',
   manit: '/manit/dashboard',
   kadep: '/kadep/dashboard',
+}
+
+function safeSetItem(key, value) {
+  try {
+    sessionStorage.setItem(key, value)
+  } catch {
+    // Abaikan jika storage penuh atau diblokir
+  }
+}
+
+function safeGetItem(key) {
+  try {
+    return sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeRemoveItem(key) {
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    // Abaikan jika storage diblokir
+  }
 }
 
 // =========================================================
@@ -29,7 +54,7 @@ export async function loginWithGoogle() {
 
   const data = await response.json()
 
-  if (!data.url) {
+  if (!data?.url) {
     throw new Error('URL Google tidak ditemukan')
   }
 
@@ -40,15 +65,13 @@ export async function loginWithGoogle() {
 // USER & TOKEN (sessionStorage)
 // =========================================================
 export function saveUser(user) {
-  sessionStorage.setItem('siyudis_user', JSON.stringify(user))
+  if (!user || typeof user !== 'object') return
+  safeSetItem(USER_STORAGE_KEY, JSON.stringify(user))
 }
 
 export function getUser() {
-  const user = sessionStorage.getItem('siyudis_user')
-
-  if (!user) {
-    return null
-  }
+  const user = safeGetItem(USER_STORAGE_KEY)
+  if (!user) return null
 
   try {
     return JSON.parse(user)
@@ -58,19 +81,25 @@ export function getUser() {
 }
 
 export function clearUser() {
-  sessionStorage.removeItem('siyudis_user')
+  safeRemoveItem(USER_STORAGE_KEY)
 }
 
 export function saveToken(token) {
-  sessionStorage.setItem('siyudis_token', token)
+  if (!token) return
+  safeSetItem(TOKEN_STORAGE_KEY, String(token))
 }
 
 export function getToken() {
-  return sessionStorage.getItem('siyudis_token')
+  return safeGetItem(TOKEN_STORAGE_KEY)
 }
 
 export function clearToken() {
-  sessionStorage.removeItem('siyudis_token')
+  safeRemoveItem(TOKEN_STORAGE_KEY)
+}
+
+export function clearSession() {
+  clearToken()
+  clearUser()
 }
 
 export function updateUser(updatedUserData) {
@@ -85,11 +114,24 @@ export async function refreshMe() {
   const token = getToken()
   if (!token) return null
 
-  const data = await apiRequest('/me', {
+  const response = await fetch(`${API_URL}/me`, {
     method: 'GET',
-    skipAuthRedirect: true,
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
   })
 
+  if (response.status === 401) {
+    clearSession()
+    throw new Error('Sesi berakhir, silakan login kembali.')
+  }
+
+  if (!response.ok) {
+    throw new Error('Gagal memuat ulang data pengguna')
+  }
+
+  const data = await response.json()
   const freshUser = data?.user ?? data?.data ?? data
   if (freshUser && typeof freshUser === 'object') {
     saveUser(freshUser)
@@ -106,7 +148,9 @@ export function roleCategory(name = '') {
   if (!r) return null
   if (r.includes('super')) return 'super_admin'
   if (r.includes('staf') || r.includes('staff') || r === 'admin') return 'staf_akademik'
-  if (r.includes('kaprodi') || r.includes('kepala program studi') || r.includes('kepala prodi')) return 'kaprodi'
+  if (r.includes('kaprodi') || r.includes('kepala program studi') || r.includes('kepala prodi')) {
+    return 'kaprodi'
+  }
   if (r.includes('manit')) return 'manit'
   if (r.includes('kadep') || r.includes('kepala departemen')) return 'kadep'
   if (r.includes('mahasiswa')) return 'mahasiswa'
@@ -212,15 +256,17 @@ export async function logout() {
   const token = getToken()
   try {
     if (token) {
-      await apiRequest('/auth/logout', {
+      await fetch(`${API_URL}/auth/logout`, {
         method: 'POST',
-        skipAuthRedirect: true,
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
       })
     }
   } catch {
     // tetap lanjut bersihkan session lokal
   } finally {
-    clearToken()
-    clearUser()
+    clearSession()
   }
 }

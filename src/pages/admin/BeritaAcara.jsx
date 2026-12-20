@@ -26,11 +26,11 @@ import {
   Pencil,
   MailCheck,
   Info,
-  ShieldAlert,
 } from 'lucide-react'
 import Sidebar from '../../components/Sidebar'
 import { getUser, logout } from '../../services/auth'
 import {
+  API_URL,
   errorMessage,
   fetchProtectedDocumentBlobUrl,
   openProtectedDocument,
@@ -40,33 +40,32 @@ import {
   getPengajuanStaf,
   listProgramStudi,
   listEvents,
-  listBeritaAcaraStaf,
   savePenilaian,
   checklistAkhir,
-  createBeritaAcaraDraft,
   kirimDraftBeritaAcara,
   ajukanBeritaAcara,
   updateBeritaAcaraMeta,
   previewBeritaAcara,
   exportBeritaAcara,
+  resolveDocumentUrl,
 } from '../../services/adminApi'
-import { normalizePengajuan, normalizeProdi, formatDate } from '../../services/normalize'
+import {
+  normalizePengajuan,
+  normalizeProdi,
+  normalizeBaStatus,
+  isBaRevision,
+  formatDate,
+} from '../../services/normalize'
 
 const PAGE_SIZE = 10
 const CONFIG_STORAGE_KEY = 'ba_config_v1'
 const DRAFTS_STORAGE_KEY = 'ba_student_drafts_v1'
 const UNSAVED_MODAL_DRAFTS_KEY = 'ba_modal_unsaved_drafts_v1'
 const SUBMITTED_BA_STORAGE_KEY = 'ba_submitted_records_v1'
-const SKORSING_NOTES_STORAGE_KEY = 'ba_skorsing_notes_v1'
-const AVATAR_FAIL_KEY = 'ba_avatar_failed_urls_v1'
 
-const DEFAULT_PRODIS = [
-  { id: 'trpl', kode: 'TRPL', nama: 'Teknologi Rekayasa Perangkat Lunak' },
-  { id: 'tri', kode: 'TRI', nama: 'Teknologi Rekayasa Internet' },
-  { id: 'tre', kode: 'TRE', nama: 'Teknologi Rekayasa Elektro' },
-  { id: 'trik', kode: 'TRIK', nama: 'Teknologi Rekayasa Instrumentasi & Kontrol' },
-]
-
+/* =========================================================
+   STORAGE HELPERS (PERSIST LINTAS REFRESH / F5)
+========================================================= */
 function readJsonStorage(key, fallback) {
   try {
     const raw = window.localStorage.getItem(key)
@@ -82,32 +81,13 @@ function writeJsonStorage(key, value) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value))
   } catch {
-    return null
+    // Abaikan jika storage penuh atau diblokir
   }
-}
-
-function escapeHtml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-function sanitizePreviewHtml(html) {
-  if (!html || typeof html !== 'string') return ''
-  return html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '')
-    .replace(/\son\w+\s*=\s*[^\s>]+/gi, '')
-    .replace(/javascript\s*:/gi, '')
 }
 
 function extractFieldErrors(err) {
   const fieldErrors = {}
-  const data = err?.response?.data || err?.data || {}
-  const rawErrors = data?.errors
+  const rawErrors = err?.errors || err?.response?.data?.errors || err?.data?.errors
 
   if (rawErrors && typeof rawErrors === 'object') {
     const keyMap = {
@@ -133,19 +113,29 @@ function extractFieldErrors(err) {
   }
 
   const summary =
-    data?.message ||
     Object.values(fieldErrors)[0] ||
     errorMessage(err, 'Gagal menyimpan data penilaian')
 
   return { summary, fieldErrors }
 }
 
+/* =========================================================
+   HELPER STATUS & ATRIBUT MAHASISWA
+========================================================= */
 const ATRIBUT_LENGKAP_STATUSES = [
   'waiting_student_confirmation',
   'confirmed_by_student',
   'final_checked_akademik',
   'verified_akademik',
 ]
+
+const SUBMITTED_BA_STATUSES = new Set([
+  'submitted',
+  'approved_kaprodi',
+  'approved_manit',
+  'approved_kadep',
+  'completed',
+])
 
 const pick = (...vals) => {
   for (const v of vals) {
@@ -157,9 +147,6 @@ const pick = (...vals) => {
 function collectPenilaianObjects(p) {
   const raw = p?.raw || p || {}
   const list = [
-    raw.data_berita_acara,
-    raw.dataBeritaAcara,
-    p?.dataBeritaAcara,
     raw.penilaian,
     raw.data_penilaian,
     raw.penilaian_yudisium,
@@ -301,7 +288,7 @@ const toNumberOrNull = (v) => {
   const t = String(v ?? '').trim().replace(',', '.')
   if (t === '') return null
   const n = Number(t)
-  return Number.isFinite(n) ? n : t
+  return Number.isNaN(n) ? t : n
 }
 
 const isBebasPelanggaran = (text) =>
@@ -319,7 +306,7 @@ function toPenilaianPayload(f) {
     skor_bahasa_inggris:
       skorInggrisRaw === ''
         ? null
-        : Number.isFinite(skorInggrisNum) && /^\d+([.,]\d+)?$/.test(skorInggrisRaw)
+        : !Number.isNaN(skorInggrisNum) && /^\d+([.,]\d+)?$/.test(skorInggrisRaw)
         ? skorInggrisNum
         : skorInggrisRaw,
     sertifikat_level: String(f.sertifikatKegiatan ?? '').trim() || null,
@@ -357,6 +344,7 @@ function getStudentDisplayIdentity(p) {
   const nim = pick(
     p?.nim,
     raw.nim,
+    raw.nomor_induk,
     raw.no_mahasiswa,
     mhs.nim,
     mhs.nomor_induk,
@@ -365,125 +353,6 @@ function getStudentDisplayIdentity(p) {
   return {
     nama: nama ? String(nama).trim() : 'Mahasiswa',
     nim: nim ? String(nim).trim() : '-',
-  }
-}
-
-function detectReturnSource(p) {
-  const raw = p?.raw || p || {}
-  const baObj =
-    (raw.berita_acara && typeof raw.berita_acara === 'object' ? raw.berita_acara : null) ||
-    (raw.beritaAcara && typeof raw.beritaAcara === 'object' ? raw.beritaAcara : null) ||
-    {}
-
-  const combinedText = [
-    p?.beritaAcaraStatus,
-    raw.berita_acara_status,
-    baObj.status,
-    raw.status_pengembalian,
-    raw.returned_by,
-    raw.dikembalikan_oleh,
-    raw.catatan_pengembalian,
-    raw.catatan_kaprodi,
-    raw.catatan_kadep,
-    raw.catatan_manit,
-    baObj.catatan_revisi,
-    baObj.catatan_pengembalian,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-
-  const explicitFlag = Boolean(
-    raw.is_returned_ba ||
-      raw.berita_acara_dikembalikan ||
-      raw.returned_by_kaprodi ||
-      raw.returned_by_kadep ||
-      raw.returned_by_manit ||
-      baObj.is_returned ||
-      baObj.returned_by_kaprodi ||
-      baObj.returned_by_kadep ||
-      baObj.returned_by_manit
-  )
-
-  const keywordMatch =
-    /dikembalikan|pengembalian|revisi.*ba|ba.*revisi|returned|return_draft|rejected_by|ditolak.*(kaprodi|kadep|manit)|revisi.*(kaprodi|kadep|manit)|rejected|revision/.test(
-      combinedText
-    )
-
-  if (!explicitFlag && !keywordMatch) {
-    return { isReturned: false, sourceLabel: '' }
-  }
-
-  let sourceLabel = 'Pejabat Pengesah'
-  if (raw.returned_by_manit || baObj.returned_by_manit || /manit/.test(combinedText)) {
-    sourceLabel = 'Manit'
-  } else if (raw.returned_by_kadep || baObj.returned_by_kadep || /kadep|departemen/.test(combinedText)) {
-    sourceLabel = 'Kadep'
-  } else if (raw.returned_by_kaprodi || baObj.returned_by_kaprodi || /kaprodi|prodi/.test(combinedText)) {
-    sourceLabel = 'Kaprodi'
-  }
-
-  return { isReturned: true, sourceLabel }
-}
-
-function getBaReturnNotes(p) {
-  const raw = p?.raw || p || {}
-  const baObj =
-    (raw.berita_acara && typeof raw.berita_acara === 'object' ? raw.berita_acara : null) ||
-    (raw.beritaAcara && typeof raw.beritaAcara === 'object' ? raw.beritaAcara : null) ||
-    {}
-
-  const notes = pick(
-    raw.catatan_pengembalian_ba,
-    raw.catatan_revisi_ba,
-    raw.catatan_kaprodi,
-    raw.catatan_kadep,
-    raw.catatan_manit,
-    baObj.catatan_revisi,
-    baObj.catatan_pengembalian,
-    baObj.catatan
-  )
-  if (Array.isArray(notes)) return notes.filter(Boolean)
-  if (typeof notes === 'string' && notes.trim()) {
-    return notes
-      .split('\n')
-      .map((s) => s.replace(/^\d+\.\s*/, '').trim())
-      .filter(Boolean)
-  }
-  return []
-}
-
-function resolveSkorsingInfo(p, localDrafts, skorsingNotesMap = {}) {
-  const raw = p?.raw || p || {}
-  const draft = localDrafts?.[String(p.id)] || localDrafts?.[p.id] || extractStudentDraft(p)
-  const localNote = skorsingNotesMap[String(p.id)] || null
-
-  const serverFlag =
-    Boolean(
-      raw.is_skorsing ||
-        raw.data_berita_acara?.is_skorsing ||
-        raw.skorsing ||
-        raw.status_skorsing === 'aktif'
-    ) || /skorsing|suspend/i.test(String(raw.status_etik || p?.statusEtik || ''))
-
-  const etikText = String(draft.statusEtik || '').trim()
-  const etikFlag = etikText !== '' && !isBebasPelanggaran(etikText)
-
-  const excluded = Boolean(localNote?.excludedFromDraft) || Boolean(raw.excluded_from_draft)
-  const active = Boolean(localNote?.active) || serverFlag || etikFlag
-  const reason = pick(
-    localNote?.reason,
-    raw.alasan_skorsing,
-    raw.catatan_skorsing,
-    etikFlag ? etikText : '',
-    serverFlag ? 'Terdeteksi status skorsing/pelanggaran etik pada data server.' : ''
-  )
-
-  return {
-    active,
-    excluded,
-    reason,
-    updatedAt: localNote?.updatedAt || '',
   }
 }
 
@@ -497,7 +366,7 @@ function getPredikatKelulusan(p, localDrafts) {
   )
   if (explicitPredikat) return String(explicitPredikat).trim()
 
-  const d = localDrafts?.[String(p.id)] || localDrafts?.[p.id] || extractStudentDraft(p)
+  const d = localDrafts?.[p.id] || extractStudentDraft(p)
   const ipkNum = parseFloat(String(d.ipk ?? '').replace(',', '.'))
   const nilaiDNum = parseFloat(String(d.jumlahNilaiD ?? '').replace(',', '.'))
   if (!Number.isNaN(ipkNum) && ipkNum > 0) {
@@ -508,11 +377,11 @@ function getPredikatKelulusan(p, localDrafts) {
 }
 
 const statusAtribut = (p, localDrafts) => {
-  const draft = localDrafts?.[String(p.id)] || localDrafts?.[p.id] || extractStudentDraft(p)
+  const draft = localDrafts?.[p.id] || extractStudentDraft(p)
   if (
     isDraftComplete(draft) ||
     ATRIBUT_LENGKAP_STATUSES.includes(p.status) ||
-    Boolean(p.beritaAcaraId)
+    Boolean(p.beritaAcaraGroupKey)
   ) {
     return 'LENGKAP'
   }
@@ -520,109 +389,79 @@ const statusAtribut = (p, localDrafts) => {
 }
 
 function statusKonfirmasi(p) {
-  if (p.beritaAcaraId || ['confirmed_by_student', 'final_checked_akademik'].includes(p.status)) {
+  const st = String(p?.status || '').toLowerCase()
+  if (st === 'student_revision_requested') return 'PERLU REVISI'
+  if (st === 'waiting_student_confirmation') return 'MENUNGGU KONFIRMASI'
+  if (
+    ['confirmed_by_student', 'final_checked_akademik'].includes(st) ||
+    Boolean(p?.beritaAcaraGroupKey)
+  ) {
     return 'TERKONFIRMASI'
   }
-  if (p.status === 'waiting_student_confirmation') return 'MENUNGGU KONFIRMASI'
-  if (p.status === 'student_revision_requested') return 'PERLU REVISI'
   return '-'
 }
 
-function resolveBeritaAcaraInfo(p, submittedMap = {}, baByIdMap = new Map()) {
+function resolveBeritaAcaraInfo(p, submittedMap = {}) {
   const raw = p?.raw || p || {}
-  const baObj =
-    (raw.berita_acara && typeof raw.berita_acara === 'object' ? raw.berita_acara : null) ||
-    (raw.beritaAcara && typeof raw.beritaAcara === 'object' ? raw.beritaAcara : null) ||
-    null
-
   const stored = submittedMap[String(p.id)] || null
 
-  const serverBaId = pick(
+  const rawBaStatus =
+    p?.beritaAcaraRawStatus ??
+    p?.beritaAcaraStatus ??
+    raw.berita_acara_status ??
+    raw.berita_acara?.status ??
+    stored?.rawStatus ??
+    stored?.status ??
+    ''
+
+  const normalizedBaStatus = rawBaStatus ? normalizeBaStatus(rawBaStatus) : ''
+
+  const baId = pick(
     p?.beritaAcaraId,
     raw.berita_acara_id,
     raw.beritaAcaraId,
-    baObj?.id,
-    baObj?.berita_acara_id
+    raw.berita_acara?.id,
+    stored?.baId
   )
 
-  const baFromList = serverBaId ? baByIdMap.get(String(serverBaId)) || null : null
-
-  const baStatus = pick(
-    p?.beritaAcaraStatus,
-    raw.berita_acara_status,
-    baObj?.status,
-    baFromList?.status,
-    stored?.status
-  )
-
-  const mergedForReturn = {
-    ...p,
-    beritaAcaraStatus: baStatus,
-    raw: {
-      ...raw,
-      berita_acara: {
-        ...(baFromList || {}),
-        ...(baObj || {}),
-      },
-    },
-  }
-
-  const returnInfo = detectReturnSource(mergedForReturn)
   const isSentToKaprodi =
-    !returnInfo.isReturned &&
-    (Boolean(serverBaId) ||
-      Boolean(stored) ||
-      Boolean(raw.submitted_to_kaprodi || raw.dikirim_ke_kaprodi || raw.is_submitted_ba) ||
-      /kaprodi|diajukan|submitted|disahkan|approved|verified|menunggu_kaprodi/i.test(
-        String(baStatus)
-      ))
+    Boolean(stored) ||
+    Boolean(raw.submitted_to_kaprodi || raw.dikirim_ke_kaprodi || raw.is_submitted_ba) ||
+    SUBMITTED_BA_STATUSES.has(normalizedBaStatus)
 
-  const baId = serverBaId || stored?.baId || ''
-  const resolvedKey = baId
-    ? String(baId)
-    : stored?.groupKey ||
-      (isSentToKaprodi
-        ? `ba-${p.prodiId || 'prodi'}-${p.eventId || stored?.eventId || 'default'}`
-        : '')
+  const resolvedKey = isSentToKaprodi
+    ? baId
+      ? String(baId)
+      : stored?.groupKey || `ba-${p.prodiId || 'prodi'}-${p.eventId || stored?.eventId || 'default'}`
+    : ''
 
   return {
-    baId,
+    baId: baId || stored?.baId || resolvedKey || '',
     groupKey: resolvedKey,
-    baStatus: baStatus || (isSentToKaprodi ? 'Diajukan ke Kaprodi' : ''),
+    baStatus: normalizedBaStatus || (isSentToKaprodi ? 'submitted' : ''),
+    baRawStatus: rawBaStatus,
     nomorSurat: pick(
-      baObj?.nomor_surat,
-      baObj?.nomor_dokumen,
-      baFromList?.nomor_surat,
-      baFromList?.nomor_dokumen,
+      p?.beritaAcaraNomorSurat,
       raw.nomor_surat,
       raw.nomor_dokumen,
       stored?.nomorSurat
     ),
     tanggalSurat: pick(
-      baObj?.tanggal_surat,
-      baObj?.tanggal_dokumen,
-      baFromList?.tanggal_surat,
-      baFromList?.tanggal_dokumen,
+      p?.beritaAcaraTanggalSurat,
       raw.tanggal_surat,
       raw.tanggal_dokumen,
       stored?.tanggalSurat
     ),
     periode: pick(
-      baObj?.periode,
-      baObj?.nama_event,
-      baFromList?.periode,
+      p?.beritaAcaraPeriode,
       raw.periode_berita_acara,
       stored?.periode
     ),
     eventId: pick(
-      baObj?.yudisium_event_id,
-      baObj?.event_id,
-      baFromList?.yudisium_event_id,
+      p?.beritaAcaraEventId,
       p?.eventId,
       stored?.eventId
     ),
-    isReturnedBa: returnInfo.isReturned,
-    returnSourceLabel: returnInfo.sourceLabel,
   }
 }
 
@@ -650,41 +489,19 @@ function getRevisionNotes(p) {
 
 function normalizeDocUrl(val) {
   if (!val) return null
-  if (typeof val === 'string') {
-    const trimmed = val.trim()
-    if (!trimmed || trimmed === '-') return null
-    if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) return trimmed
-    const apiBase = (import.meta.env.VITE_API_URL || '')
-      .replace(/\/api\/?$/i, '')
-      .replace(/\/+$/, '')
-    const cleanPath = trimmed.replace(/^\/+/, '')
-    return apiBase ? `${apiBase}/${cleanPath}` : `/${cleanPath}`
-  }
-  if (typeof val === 'object') {
-    return normalizeDocUrl(
-      val.dokumen_url ||
-        val.url ||
-        val.file_url ||
-        val.download_url ||
-        val.preview_url ||
-        val.path ||
-        val.file_path ||
-        val.link ||
-        val.href ||
-        val.value ||
-        null
-    )
-  }
-  return null
+  const resolved = resolveDocumentUrl(val)
+  return resolved || null
 }
 
 function findUrlInCollection(collection, matchPatterns = []) {
   if (!collection) return null
+
   if (Array.isArray(collection)) {
     for (const item of collection) {
       if (!item) continue
       if (typeof item === 'string') {
-        if (matchPatterns.some((rx) => rx.test(item.toLowerCase()))) {
+        const lower = item.toLowerCase()
+        if (matchPatterns.some((rx) => rx.test(lower))) {
           const found = normalizeDocUrl(item)
           if (found) return found
         }
@@ -717,6 +534,7 @@ function findUrlInCollection(collection, matchPatterns = []) {
     }
     return null
   }
+
   if (typeof collection === 'object') {
     for (const [key, val] of Object.entries(collection)) {
       if (matchPatterns.some((rx) => rx.test(key.toLowerCase()))) {
@@ -725,6 +543,7 @@ function findUrlInCollection(collection, matchPatterns = []) {
       }
     }
   }
+
   return null
 }
 
@@ -785,44 +604,24 @@ function getDocumentUrls(p) {
     ),
     fallback:
       normalizeDocUrl(
-        raw.folder_berkas_url || raw.berkas_url || p?.folder_berkas_url || p?.berkas_url || null
-      ) || findUrlInCollection(containers, [/^(?!.*(id|status|catatan|nama|nim)).*$/i]),
+        raw.folder_berkas_url ||
+          raw.berkas_url ||
+          p?.folder_berkas_url ||
+          p?.berkas_url ||
+          null
+      ) || findUrlInCollection(containers, [/./]),
   }
 }
 
+/* =========================================================
+   AVATAR PROFIL & DROPDOWN
+========================================================= */
 function ProfileAvatar({ photo, size = 'normal' }) {
   const large = size === 'large'
-  const [failed, setFailed] = useState(() => {
-    if (!photo) return true
-    const failedUrls = readJsonStorage(AVATAR_FAIL_KEY, [])
-    return Array.isArray(failedUrls) && failedUrls.includes(photo)
-  })
-
-  useEffect(() => {
-    if (!photo) {
-      setFailed(true)
-      return
-    }
-    const failedUrls = readJsonStorage(AVATAR_FAIL_KEY, [])
-    setFailed(Array.isArray(failedUrls) && failedUrls.includes(photo))
-  }, [photo])
-
-  const handleError = () => {
-    setFailed(true)
-    if (!photo) return
-    const failedUrls = readJsonStorage(AVATAR_FAIL_KEY, [])
-    const list = Array.isArray(failedUrls) ? failedUrls : []
-    if (!list.includes(photo)) {
-      writeJsonStorage(AVATAR_FAIL_KEY, [...list, photo])
-    }
-  }
-
-  return photo && !failed ? (
+  return photo ? (
     <img
       src={photo}
       alt="Foto profil"
-      referrerPolicy="no-referrer"
-      onError={handleError}
       className={`rounded-full border-2 border-[#EEF2F6] object-cover ${
         large ? 'h-16 w-16' : 'h-8 w-8'
       }`}
@@ -842,7 +641,7 @@ function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfile
   return (
     <div className="absolute right-0 top-[52px] z-50 w-[260px] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xl">
       <div className="flex flex-col items-center px-5 pb-4 pt-5">
-        <ProfileAvatar photo={user?.avatar} size="large" />
+        <ProfileAvatar photo={user?.avatar || user?.photo} size="large" />
         <p className="mt-3 max-w-[220px] truncate text-center text-[14px] font-bold text-[#0F172A]">
           {displayName}
         </p>
@@ -882,6 +681,9 @@ function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfile
   )
 }
 
+/* =========================================================
+   BADGE STATUS
+========================================================= */
 function StatusBadgeAtribut({ status }) {
   if (status === 'LENGKAP') {
     return (
@@ -922,6 +724,9 @@ function StatusBadgeKonfirmasi({ status }) {
   return <span className="text-[11px] font-medium text-[#94A3B8]">-</span>
 }
 
+/* =========================================================
+   EMPTY STATE
+========================================================= */
 function EmptyStateCard({ title, description, buttonLabel, onAction }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center sm:py-20">
@@ -948,131 +753,9 @@ function EmptyStateCard({ title, description, buttonLabel, onAction }) {
   )
 }
 
-function SkorsingBulkModal({ students, skorsingNotesMap, onClose, onConfirmExclude }) {
-  const [reason, setReason] = useState(() => {
-    const first = students[0]
-    return first ? skorsingNotesMap[String(first.id)]?.reason || '' : ''
-  })
-  const [markSkorsing, setMarkSkorsing] = useState(true)
-  const [excludeFromDraft, setExcludeFromDraft] = useState(true)
-
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    onConfirmExclude(students, {
-      active: markSkorsing,
-      excludedFromDraft: excludeFromDraft,
-      reason:
-        reason.trim() ||
-        (markSkorsing ? 'Ditandai skorsing & dikeluarkan dari draf Berita Acara.' : '-'),
-    })
-  }
-
-  return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-      className="fixed inset-0 z-[125] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-    >
-      <div className="relative w-full max-w-[480px] rounded-2xl border border-[#FECACA] bg-white p-5 shadow-2xl sm:p-6">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Tutup popout skorsing"
-          className="absolute right-4 top-4 rounded-lg p-1 text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-        >
-          <X size={18} />
-        </button>
-
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
-          <ShieldAlert size={22} />
-        </div>
-
-        <h3 className="mt-3.5 text-center text-[15px] font-bold text-[#0F172A]">
-          Tandai Skorsing &amp; Keluarkan dari Draft
-        </h3>
-        <p className="mt-1 text-center text-[10.5px] leading-relaxed text-[#64748B]">
-          Mahasiswa terpilih di bawah ini akan ditandai berstatus skorsing dan dikeluarkan dari
-          draf Berita Acara yang diajukan.
-        </p>
-
-        <div className="mt-4 max-h-[150px] space-y-1.5 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[10.5px]">
-          {students.map((st, idx) => {
-            const idInfo = getStudentDisplayIdentity(st)
-            return (
-              <div key={st.id} className="flex items-center justify-between gap-2 text-[#334155]">
-                <span className="truncate font-semibold">
-                  {idx + 1}. {idInfo.nama}
-                </span>
-                <span className="shrink-0 text-[9.5px] text-[#64748B]">{idInfo.nim}</span>
-              </div>
-            )
-          })}
-        </div>
-
-        <form onSubmit={handleSubmit} className="mt-3.5 space-y-3">
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-[10.5px]">
-            <span className="font-bold text-[#0F172A]">Tandai Status Skorsing / Etik</span>
-            <input
-              type="checkbox"
-              checked={markSkorsing}
-              onChange={(e) => setMarkSkorsing(e.target.checked)}
-              className="h-4 w-4 accent-rose-600"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-[10.5px]">
-            <span className="font-bold text-[#0F172A]">Keluarkan dari Draft Berita Acara</span>
-            <input
-              type="checkbox"
-              checked={excludeFromDraft}
-              onChange={(e) => setExcludeFromDraft(e.target.checked)}
-              className="h-4 w-4 accent-rose-600"
-            />
-          </label>
-
-          <div>
-            <label className="mb-1 block text-[10px] font-bold text-[#334155]">
-              Catatan / Alasan Skorsing
-            </label>
-            <textarea
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Contoh: Dikeluarkan dari draf karena status skorsing / catatan pelanggaran etik..."
-              className="w-full rounded-xl border border-[#CBD5E1] bg-white p-3 text-[11px] text-[#0F172A] outline-none focus:border-rose-500"
-            />
-          </div>
-
-          <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9]"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="h-[36px] flex-1 rounded-xl bg-rose-600 text-[10.5px] font-bold text-white hover:bg-rose-700"
-            >
-              Ya, Tandai &amp; Keluarkan
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
-}
-
+/* =========================================================
+   MODAL ISI / LIHAT BERITA ACARA MAHASISWA
+========================================================= */
 function StudentBeritaAcaraModal({
   student,
   initialDraft,
@@ -1153,15 +836,14 @@ function StudentBeritaAcaraModal({
   const [submitError, setSubmitError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [docViewer, setDocViewer] = useState(null)
-  const docViewerUrlRef = useRef(null)
-  docViewerUrlRef.current = docViewer
 
   const closeDocViewer = useCallback(() => {
-    const prev = docViewerUrlRef.current
-    if (prev?.isBlob && prev?.url) {
-      URL.revokeObjectURL(prev.url)
-    }
-    setDocViewer(null)
+    setDocViewer((prev) => {
+      if (prev?.isBlob && prev?.url) {
+        URL.revokeObjectURL(prev.url)
+      }
+      return null
+    })
   }, [])
 
   useEffect(() => {
@@ -1181,19 +863,13 @@ function StudentBeritaAcaraModal({
   }, [unsavedKey, initialDraft, isConfirmed, closeDocViewer])
 
   useEffect(() => {
-    return () => {
-      const prev = docViewerUrlRef.current
-      if (prev?.isBlob && prev?.url) {
-        URL.revokeObjectURL(prev.url)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return
-      if (docViewer) closeDocViewer()
-      else onClose()
+      if (docViewer) {
+        closeDocViewer()
+      } else {
+        onClose()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -1275,7 +951,7 @@ function StudentBeritaAcaraModal({
         isBlob: false,
         loading: false,
         error: loadingDocs
-          ? `Sedang memuat data berkas "${label}" untuk ${identity.nama}...`
+          ? `Sedang memuat data berkas "${label}" untuk ${identity.nama}... Coba klik kembali beberapa saat lagi.`
           : `Tautan berkas "${label}" belum tersedia pada data pengajuan ${identity.nama}.`,
       })
       return
@@ -1305,6 +981,7 @@ function StudentBeritaAcaraModal({
 
   const inputBase =
     'h-[36px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[11px] text-[#0F172A] outline-none transition placeholder:text-[#94A3B8] focus:border-[#0A477F] disabled:bg-[#F8FAFC] disabled:text-[#475569]'
+
   const errInputCls = 'border-rose-400 focus:border-rose-500'
 
   const BerkasLink = ({ url, label }) => (
@@ -1375,14 +1052,18 @@ function StudentBeritaAcaraModal({
                   <p className="text-[11.5px] font-bold text-[#854D0E]">
                     Permintaan Koreksi Data dari Mahasiswa
                   </p>
+                  <p className="mt-0.5 text-[10px] text-[#A16207]">
+                    Mahasiswa menemukan data yang tidak sesuai pada draft Berita Acara. Periksa
+                    catatan di bawah, lalu perbarui data melalui form ini.
+                  </p>
                   {revisionNotes.length > 0 ? (
-                    <ol className="mt-2 list-decimal space-y-1 pl-4 text-[10.5px] font-medium text-[#713F12]">
+                    <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-[10.5px] font-medium text-[#713F12]">
                       {revisionNotes.map((note, idx) => (
                         <li key={idx}>{note}</li>
                       ))}
                     </ol>
                   ) : (
-                    <p className="mt-1.5 text-[10.5px] italic text-[#854D0E]">
+                    <p className="mt-2 text-[10.5px] italic text-[#854D0E]">
                       Mahasiswa mengajukan permintaan revisi atribut kelulusan.
                     </p>
                   )}
@@ -1408,8 +1089,9 @@ function StudentBeritaAcaraModal({
               <Info size={15} className="mt-0.5 shrink-0 text-[#2563EB]" />
               <p className="leading-relaxed">
                 Pastikan data isian sesuai dengan berkas persyaratan yudisium yang telah
-                diverifikasi. Klik tombol <strong className="font-semibold">Lihat Berkas</strong>{' '}
-                untuk mengecek dokumen asli.
+                diverifikasi. Klik tombol{' '}
+                <strong className="font-semibold">Lihat Berkas</strong> di samping label untuk
+                mengecek dokumen asli.
               </p>
             </div>
 
@@ -1440,7 +1122,9 @@ function StudentBeritaAcaraModal({
                     value={form.jumlahNilaiD}
                     onChange={(e) => updateField('jumlahNilaiD', e.target.value)}
                     placeholder="Contoh: 10"
-                    className={`${inputBase} pr-8 ${fieldErrors.jumlahNilaiD ? errInputCls : ''}`}
+                    className={`${inputBase} pr-8 ${
+                      fieldErrors.jumlahNilaiD ? errInputCls : ''
+                    }`}
                   />
                   <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10.5px] font-semibold text-[#64748B]">
                     %
@@ -1485,7 +1169,9 @@ function StudentBeritaAcaraModal({
                   value={form.skorBahasaInggris}
                   onChange={(e) => updateField('skorBahasaInggris', e.target.value)}
                   placeholder="Contoh: 70"
-                  className={`${inputBase} ${fieldErrors.skorBahasaInggris ? errInputCls : ''}`}
+                  className={`${inputBase} ${
+                    fieldErrors.skorBahasaInggris ? errInputCls : ''
+                  }`}
                 />
                 {fieldErrors.skorBahasaInggris && (
                   <p className="mt-1 text-[10px] font-semibold text-rose-600">
@@ -1532,7 +1218,9 @@ function StudentBeritaAcaraModal({
                     value={form.similarityIndex}
                     onChange={(e) => updateField('similarityIndex', e.target.value)}
                     placeholder="Contoh: 14"
-                    className={`${inputBase} pr-8 ${fieldErrors.similarityIndex ? errInputCls : ''}`}
+                    className={`${inputBase} pr-8 ${
+                      fieldErrors.similarityIndex ? errInputCls : ''
+                    }`}
                   />
                   <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10.5px] font-semibold text-[#64748B]">
                     %
@@ -1550,6 +1238,7 @@ function StudentBeritaAcaraModal({
               <div className="mb-1 flex items-center justify-between gap-2">
                 <label className="text-[10px] font-bold text-[#1E293B]">
                   Sertifikat Kegiatan/Kepanitiaan/Kompetisi Level
+                  (Internasional/Nasional/Regional/Lokal)
                 </label>
                 <BerkasLink url={docUrls.kegiatan} label="Sertifikat Kegiatan" />
               </div>
@@ -1559,7 +1248,9 @@ function StudentBeritaAcaraModal({
                 value={form.sertifikatKegiatan}
                 onChange={(e) => updateField('sertifikatKegiatan', e.target.value)}
                 placeholder="Contoh: Kepanitiaan Universitas PORSENIGAMA 2023"
-                className={`${inputBase} ${fieldErrors.sertifikatKegiatan ? errInputCls : ''}`}
+                className={`${inputBase} ${
+                  fieldErrors.sertifikatKegiatan ? errInputCls : ''
+                }`}
               />
               {fieldErrors.sertifikatKegiatan && (
                 <p className="mt-1 text-[10px] font-semibold text-rose-600">
@@ -1581,7 +1272,9 @@ function StudentBeritaAcaraModal({
                 value={form.sertifikatKompetensi}
                 onChange={(e) => updateField('sertifikatKompetensi', e.target.value)}
                 placeholder="Contoh: BNSP Associate Data Scientist 2025"
-                className={`${inputBase} ${fieldErrors.sertifikatKompetensi ? errInputCls : ''}`}
+                className={`${inputBase} ${
+                  fieldErrors.sertifikatKompetensi ? errInputCls : ''
+                }`}
               />
               {fieldErrors.sertifikatKompetensi && (
                 <p className="mt-1 text-[10px] font-semibold text-rose-600">
@@ -1717,36 +1410,17 @@ function StudentBeritaAcaraModal({
   )
 }
 
-function SendDraftModal({
-  prodiKode,
-  periodeLabel,
-  rows,
-  skorsingRows = [],
-  busy,
-  onClose,
-  onConfirm,
-}) {
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !busy) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, onClose])
-
+/* =========================================================
+   MODAL KONFIRMASI KIRIM DRAF KE MAHASISWA & AKSI MASSAL
+========================================================= */
+function SendDraftModal({ prodiKode, periodeLabel, rows, busy, onClose, onConfirm }) {
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose()
-      }}
-      className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-    >
+    <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="relative w-full max-w-[440px] rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
         <button
           type="button"
           onClick={onClose}
-          disabled={busy}
-          className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#0F172A] disabled:opacity-40"
+          className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#0F172A]"
         >
           <X size={18} />
         </button>
@@ -1757,8 +1431,8 @@ function SendDraftModal({
           Kirim Draf Berita Acara ke Mahasiswa?
         </h3>
         <p className="mt-1.5 text-center text-[10.5px] leading-relaxed text-[#64748B]">
-          Sistem akan mengirim draf Berita Acara Yudisium untuk mahasiswa terpilih/terverifikasi
-          pada program studi ini.
+          Sistem akan mengirim draf Berita Acara Yudisium untuk seluruh mahasiswa terverifikasi
+          pada program studi ini agar dapat diperiksa dan dikonfirmasi.
         </p>
 
         <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-[10.5px]">
@@ -1776,28 +1450,18 @@ function SendDraftModal({
           </div>
         </div>
 
-        {skorsingRows.length > 0 && (
-          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-[10px] text-rose-700">
-            <p className="font-bold">
-              Perhatian: {skorsingRows.length} mahasiswa terdeteksi berstatus skorsing/pelanggaran
-              etik.
-            </p>
-          </div>
-        )}
-
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row">
           <button
             type="button"
             onClick={onClose}
-            disabled={busy}
-            className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-40"
+            className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9]"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            disabled={busy || rows.length === 0}
+            disabled={busy}
             className="flex h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0A477F] text-[10.5px] font-bold text-white hover:bg-[#083866] disabled:opacity-60"
           >
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
@@ -1820,32 +1484,18 @@ function ConfirmActionModal({
   onClose,
   onConfirm,
 }) {
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !busy) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, onClose])
-
   const tones = {
     blue: 'bg-[#E0ECFB] text-[#0A477F]',
     amber: 'bg-[#FEF3C7] text-[#D97706]',
     green: 'bg-[#E6F4EA] text-[#137333]',
   }
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose()
-      }}
-      className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-    >
+    <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="relative w-full max-w-[460px] rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
         <button
           type="button"
           onClick={onClose}
-          disabled={busy}
-          className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#0F172A] disabled:opacity-40"
+          className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#0F172A]"
         >
           <X size={18} />
         </button>
@@ -1875,8 +1525,7 @@ function ConfirmActionModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={busy}
-            className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-40"
+            className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9]"
           >
             Batal
           </button>
@@ -1894,23 +1543,13 @@ function ConfirmActionModal({
   )
 }
 
+/* =========================================================
+   MODAL HASIL PENGIRIMAN / AKSI MASSAL
+========================================================= */
 function ResultModal({ title, subtitle, results, footnote, ctaLabel = 'Selesai', onClose }) {
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
   const okCount = results.filter((r) => r.ok).length
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-      className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-    >
+    <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="relative w-full max-w-[460px] rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
         <button
           type="button"
@@ -1977,22 +1616,22 @@ function ResultModal({ title, subtitle, results, footnote, ctaLabel = 'Selesai',
   )
 }
 
+/* =========================================================
+   MODAL DOKUMEN DRAFT / SAH BERITA ACARA YUDISIUM
+========================================================= */
 function injectMetaIntoHtml(html, { nomorSurat, tanggalFormatted }) {
-  const safeHtml = sanitizePreviewHtml(html)
-  if (!safeHtml) return ''
-  let out = safeHtml
-  const safeNomor = escapeHtml(nomorSurat)
-  const safeTanggal = escapeHtml(tanggalFormatted)
+  if (!html || typeof html !== 'string') return html
+  let out = html
   if (nomorSurat) {
     out = out.replace(
       /(Nomor(?:\s+Surat|\s+Dokumen)?\s*:\s*(?:<[^>]+>)*)([-–—\s]*)(<|\n|$)/i,
-      `$1<strong>${safeNomor}</strong>$3`
+      `$1<strong>${nomorSurat}</strong>$3`
     )
   }
   if (tanggalFormatted) {
     out = out.replace(
       /(Tanggal(?:\s+Surat|\s+Dokumen)?\s*:\s*(?:<[^>]+>)*)([-–—\s]*)(<|\n|$)/i,
-      `$1<strong>${safeTanggal}</strong>$3`
+      `$1<strong>${tanggalFormatted}</strong>$3`
     )
   }
   return out
@@ -2008,14 +1647,6 @@ function DraftPreviewModal({
   onDownload,
   downloading,
 }) {
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
   const handlePrintPdf = () => {
     if (onDownload) {
       onDownload()
@@ -2032,12 +1663,7 @@ function DraftPreviewModal({
     : ''
 
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-      className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-5"
-    >
+    <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-5">
       <div className="relative flex max-h-[92vh] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-5 py-4">
           <div>
@@ -2218,24 +1844,23 @@ function DraftPreviewModal({
   )
 }
 
+/* =========================================================
+   KOMPONEN UTAMA BERITA ACARA
+========================================================= */
 export default function BeritaAcara() {
   const navigate = useNavigate()
   const profileRef = useRef(null)
   const noticeTimerRef = useRef(null)
-  const inFlightRef = useRef(null)
-  const loadSeqRef = useRef(0)
-  const mountedRef = useRef(true)
 
   const [user] = useState(() => getUser())
   const [profileOpen, setProfileOpen] = useState(false)
-  const displayName = user?.nama || 'Staf Akademik'
+  const displayName = user?.nama || user?.name || 'Staf Akademik'
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [pengajuan, setPengajuan] = useState([])
   const [prodis, setProdis] = useState([])
   const [events, setEvents] = useState([])
-  const [baList, setBaList] = useState([])
   const [notice, setNotice] = useState(null)
 
   const [savedConfigs, setSavedConfigs] = useState(() => readJsonStorage(CONFIG_STORAGE_KEY, {}))
@@ -2248,12 +1873,6 @@ export default function BeritaAcara() {
   const [submittedBaMap, setSubmittedBaMap] = useState(() =>
     readJsonStorage(SUBMITTED_BA_STORAGE_KEY, {})
   )
-  const [skorsingNotesMap, setSkorsingNotesMap] = useState(() =>
-    readJsonStorage(SKORSING_NOTES_STORAGE_KEY, {})
-  )
-
-  const [selectedIds, setSelectedIds] = useState([])
-  const [skorsingModalOpen, setSkorsingModalOpen] = useState(false)
 
   const [editingStudent, setEditingStudent] = useState(null)
   const [savingStudent, setSavingStudent] = useState(false)
@@ -2273,27 +1892,8 @@ export default function BeritaAcara() {
   const [preview, setPreview] = useState(null)
   const [downloading, setDownloading] = useState(false)
 
-  const effectiveProdis = useMemo(() => {
-    if (prodis.length > 0) return prodis
-
-    const fromPengajuan = new Map()
-    pengajuan.forEach((p) => {
-      const key = String(p.prodiId ?? p.prodiKode ?? p.prodiNama ?? '')
-      if (!key || key === '-') return
-      if (!fromPengajuan.has(key)) {
-        fromPengajuan.set(key, {
-          id: p.prodiId ?? key,
-          kode: p.prodiKode && p.prodiKode !== '-' ? p.prodiKode : key.toUpperCase(),
-          nama: p.prodiNama && p.prodiNama !== '-' ? p.prodiNama : key,
-        })
-      }
-    })
-
-    return fromPengajuan.size > 0 ? [...fromPengajuan.values()] : DEFAULT_PRODIS
-  }, [prodis, pengajuan])
-
-  const selectedProdiId = pickedProdiId || (effectiveProdis[0] ? String(effectiveProdis[0].id) : '')
-  const selectedProdi = effectiveProdis.find((p) => String(p.id) === selectedProdiId) || null
+  const selectedProdiId = pickedProdiId || (prodis[0] ? String(prodis[0].id) : '')
+  const selectedProdi = prodis.find((p) => String(p.id) === selectedProdiId) || null
 
   const effectiveEvent =
     events.find((e) => String(e.id) === String(pickedEventId)) ||
@@ -2302,13 +1902,6 @@ export default function BeritaAcara() {
     null
 
   const configScopeKey = `${selectedProdiId || 'default'}__${effectiveEvent?.id || 'default'}`
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   useEffect(() => {
     const onDocClick = (e) => {
@@ -2347,115 +1940,100 @@ export default function BeritaAcara() {
     }
   }, [configScopeKey, savedConfigs])
 
-  const loadAll = useCallback(() => {
-    if (inFlightRef.current) return inFlightRef.current
-    const seq = ++loadSeqRef.current
-    const req = Promise.all([
-      listPengajuanStaf(),
-      listProgramStudi().catch(() => []),
-      listEvents().catch(() => []),
-      listBeritaAcaraStaf().catch(() => []),
-    ])
-      .then(([pengajuanRes, prodiRes, eventRes, baListRes]) => {
-        if (!mountedRef.current || seq !== loadSeqRef.current) return
-        const normalized = (Array.isArray(pengajuanRes) ? pengajuanRes : []).map(normalizePengajuan)
-        const normalizedProdis = (Array.isArray(prodiRes) ? prodiRes : [])
-          .map(normalizeProdi)
-          .filter((p) => p.id !== null || p.nama)
-        const normalizedBaList = Array.isArray(baListRes) ? baListRes : []
+  const loadAll = useCallback(
+    () =>
+      Promise.all([
+        listPengajuanStaf(),
+        listProgramStudi().catch(() => []),
+        listEvents().catch(() => []),
+      ])
+        .then(([pengajuanRes, prodiRes, eventRes]) => {
+          const normalized = pengajuanRes.map(normalizePengajuan)
+          setPengajuan(normalized)
+          setProdis(prodiRes.map(normalizeProdi))
+          setEvents(eventRes)
 
-        setPengajuan(normalized)
-        setProdis(normalizedProdis)
-        setEvents(Array.isArray(eventRes) ? eventRes : [])
-        setBaList(normalizedBaList)
-
-        const validIds = new Set(normalized.map((item) => String(item.id)))
-        setSelectedIds((prev) => prev.filter((id) => validIds.has(String(id))))
-
-        setLocalDrafts((prev) => {
-          const cached = readJsonStorage(DRAFTS_STORAGE_KEY, {})
-          const base = { ...cached, ...prev }
-          const next = { ...base }
-          normalized.forEach((item) => {
-            const key = String(item.id)
-            const serverDraft = extractStudentDraft(item)
-            next[key] = mergeDrafts(serverDraft, base[key] ?? base[item.id])
+          setLocalDrafts((prev) => {
+            const cached = readJsonStorage(DRAFTS_STORAGE_KEY, {})
+            const base = { ...cached, ...prev }
+            const next = { ...base }
+            normalized.forEach((item) => {
+              const serverDraft = extractStudentDraft(item)
+              next[item.id] = mergeDrafts(serverDraft, base[item.id])
+            })
+            writeJsonStorage(DRAFTS_STORAGE_KEY, next)
+            return next
           })
-          writeJsonStorage(DRAFTS_STORAGE_KEY, next)
-          return next
-        })
 
-        setSubmittedBaMap((prev) => {
-          const next = { ...prev }
-          let changed = false
-          normalized.forEach((item) => {
-            const raw = item?.raw || item || {}
-            const serverBaId =
-              item.beritaAcaraId || raw.berita_acara_id || raw.berita_acara?.id || null
-            if (serverBaId && next[String(item.id)] && !detectReturnSource(item).isReturned) {
-              delete next[String(item.id)]
-              changed = true
-            }
+          setSubmittedBaMap((prev) => {
+            const next = { ...prev }
+            let changed = false
+            normalized.forEach((item) => {
+              const baStatus = item?.beritaAcaraStatus
+              if (baStatus && SUBMITTED_BA_STATUSES.has(baStatus) && next[String(item.id)]) {
+                delete next[String(item.id)]
+                changed = true
+              }
+            })
+            if (changed) writeJsonStorage(SUBMITTED_BA_STORAGE_KEY, next)
+            return next
           })
-          if (changed) writeJsonStorage(SUBMITTED_BA_STORAGE_KEY, next)
-          return next
-        })
 
-        setLoadError('')
-      })
-      .catch((err) => {
-        if (!mountedRef.current || seq !== loadSeqRef.current) return
-        setLoadError(errorMessage(err, 'Gagal memuat data berita acara'))
-      })
-      .finally(() => {
-        inFlightRef.current = null
-        if (mountedRef.current && seq === loadSeqRef.current) {
-          setLoading(false)
-        }
-      })
-    inFlightRef.current = req
-    return req
-  }, [])
+          setLoadError('')
+        })
+        .catch((err) => setLoadError(errorMessage(err, 'Gagal memuat data berita acara')))
+        .finally(() => setLoading(false)),
+    []
+  )
 
   useEffect(() => {
     loadAll()
   }, [loadAll])
 
   const handleLogout = async () => {
-    try {
-      await logout()
-    } finally {
-      setProfileOpen(false)
-      navigate('/')
-    }
+    await logout()
+    setProfileOpen(false)
+    navigate('/')
   }
 
   const flash = useCallback((type, text) => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     setNotice({ type, text })
     noticeTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setNotice(null)
+      setNotice(null)
     }, 7000)
   }, [])
+
+  const handleSaveConfig = () => {
+    const evId = effectiveEvent ? String(effectiveEvent.id) : ''
+    const entry = {
+      nomorSurat: nomorSurat.trim(),
+      tanggalSurat,
+      eventId: evId,
+      periode: effectiveEvent
+        ? `${effectiveEvent.nama_event}${effectiveEvent.periode ? ` (${effectiveEvent.periode})` : ''}`
+        : '',
+    }
+    setSavedConfigs((prev) => {
+      const next = {
+        ...prev,
+        [configScopeKey]: entry,
+      }
+      writeJsonStorage(CONFIG_STORAGE_KEY, next)
+      return next
+    })
+    setIsConfigSaved(true)
+    flash('success', 'Konfigurasi dokumen Berita Acara berhasil disimpan.')
+  }
 
   const periodeLabel = effectiveEvent
     ? `${effectiveEvent.nama_event}${effectiveEvent.periode ? ` (${effectiveEvent.periode})` : ''}`
     : ''
 
-  const baByIdMap = useMemo(() => {
-    const map = new Map()
-    baList.forEach((ba) => {
-      if (!ba || typeof ba !== 'object') return
-      const id = ba.id ?? ba.berita_acara_id
-      if (id !== undefined && id !== null) map.set(String(id), ba)
-    })
-    return map
-  }, [baList])
-
   const enrichedPengajuan = useMemo(
     () =>
       pengajuan.map((p) => {
-        const baInfo = resolveBeritaAcaraInfo(p, submittedBaMap, baByIdMap)
+        const baInfo = resolveBeritaAcaraInfo(p, submittedBaMap)
         const idInfo = getStudentDisplayIdentity(p)
         return {
           ...p,
@@ -2468,74 +2046,10 @@ export default function BeritaAcara() {
           baTanggalSurat: baInfo.tanggalSurat || '',
           baPeriode: baInfo.periode || '',
           baEventId: baInfo.eventId || p.eventId,
-          isReturnedBa: baInfo.isReturnedBa,
-          returnSourceLabel: baInfo.returnSourceLabel,
         }
       }),
-    [pengajuan, submittedBaMap, baByIdMap]
+    [pengajuan, submittedBaMap]
   )
-
-  const handleSaveConfig = async () => {
-    const evId = effectiveEvent ? String(effectiveEvent.id) : ''
-    const entry = {
-      nomorSurat: nomorSurat.trim(),
-      tanggalSurat,
-      eventId: evId,
-      periode: periodeLabel,
-    }
-
-    setSavedConfigs((prev) => {
-      const next = { ...prev, [configScopeKey]: entry }
-      writeJsonStorage(CONFIG_STORAGE_KEY, next)
-      return next
-    })
-
-    const existingBaId =
-      enrichedPengajuan.find(
-        (p) =>
-          String(p.prodiId) === selectedProdiId &&
-          String(p.baEventId || p.eventId || '') === evId &&
-          p.beritaAcaraId
-      )?.beritaAcaraId ||
-      baList.find(
-        (ba) =>
-          String(ba.program_studi_id ?? ba.prodi_id ?? '') === selectedProdiId &&
-          (!evId || String(ba.yudisium_event_id ?? ba.event_id ?? '') === evId)
-      )?.id ||
-      null
-
-    if (existingBaId && (nomorSurat.trim() || tanggalSurat)) {
-      try {
-        await updateBeritaAcaraMeta(existingBaId, {
-          nomor_surat: nomorSurat.trim() || '',
-          tanggal_surat: tanggalSurat || '',
-          periode: effectiveEvent?.periode || '',
-        })
-      } catch {
-        setIsConfigSaved(true)
-      }
-    }
-
-    setIsConfigSaved(true)
-    flash('success', 'Konfigurasi dokumen Berita Acara berhasil disimpan.')
-  }
-
-  const returnedBaStudents = useMemo(
-    () =>
-      enrichedPengajuan.filter(
-        (p) => String(p.prodiId) === selectedProdiId && p.isReturnedBa
-      ),
-    [enrichedPengajuan, selectedProdiId]
-  )
-
-  const hasReturnedBa = returnedBaStudents.length > 0
-
-  const returnSourceSummary = useMemo(() => {
-    const sources = [
-      ...new Set(returnedBaStudents.map((s) => s.returnSourceLabel).filter(Boolean)),
-    ]
-    return sources.length > 0 ? sources.join(', ') : 'Pejabat Pengesah'
-  }, [returnedBaStudents])
 
   const prodiStudents = useMemo(
     () =>
@@ -2545,86 +2059,19 @@ export default function BeritaAcara() {
     [enrichedPengajuan, selectedProdiId]
   )
 
-  const excludedCount = useMemo(
-    () =>
-      prodiStudents.filter(
-        (st) => resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).excluded
-      ).length,
-    [prodiStudents, localDrafts, skorsingNotesMap]
-  )
-
-  const draftIncludedStudents = useMemo(
-    () =>
-      prodiStudents.filter(
-        (st) => !resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).excluded
-      ),
-    [prodiStudents, localDrafts, skorsingNotesMap]
-  )
-
-  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds])
-  const selectedStudents = useMemo(
-    () => prodiStudents.filter((st) => selectedSet.has(String(st.id))),
-    [prodiStudents, selectedSet]
-  )
-
-  const handleConfirmExcludeSkorsing = (studentsToProcess, { active, excludedFromDraft, reason }) => {
-    const nowIso = new Date().toISOString()
-    setSkorsingNotesMap((prev) => {
-      const next = { ...prev }
-      studentsToProcess.forEach((st) => {
-        next[String(st.id)] = {
-          active,
-          excludedFromDraft,
-          reason,
-          updatedAt: nowIso,
-        }
-      })
-      writeJsonStorage(SKORSING_NOTES_STORAGE_KEY, next)
-      return next
-    })
-
-    if (active) {
-      setLocalDrafts((prev) => {
-        const next = { ...prev }
-        studentsToProcess.forEach((st) => {
-          const key = String(st.id)
-          const existing = next[key] || extractStudentDraft(st)
-          next[key] = { ...existing, statusEtik: reason }
-        })
-        writeJsonStorage(DRAFTS_STORAGE_KEY, next)
-        return next
-      })
-    }
-
-    setSelectedIds([])
-    setSkorsingModalOpen(false)
-    flash(
-      'success',
-      `${studentsToProcess.length} mahasiswa ditandai skorsing${
-        excludedFromDraft ? ' dan dikeluarkan dari draf Berita Acara.' : '.'
-      }`
-    )
-  }
-
-  const countLengkap = draftIncludedStudents.filter(
+  const countLengkap = prodiStudents.filter(
     (st) => statusAtribut(st, localDrafts) === 'LENGKAP'
   ).length
-  const allAtributLengkap =
-    draftIncludedStudents.length > 0 && countLengkap === draftIncludedStudents.length
+  const allAtributLengkap = prodiStudents.length > 0 && countLengkap === prodiStudents.length
 
-  const countTerkonfirmasi = draftIncludedStudents.filter(
+  const countTerkonfirmasi = prodiStudents.filter(
     (st) => statusKonfirmasi(st) === 'TERKONFIRMASI'
   ).length
+  const allConfirmed = prodiStudents.length > 0 && countTerkonfirmasi === prodiStudents.length
 
-  const targets = useMemo(() => {
-    const scope =
-      selectedStudents.length > 0
-        ? selectedStudents.filter(
-            (st) => !resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).excluded
-          )
-        : draftIncludedStudents
-    return {
-      send: scope.filter(
+  const targets = useMemo(
+    () => ({
+      send: prodiStudents.filter(
         (p) =>
           [
             'checking_akademik',
@@ -2633,40 +2080,36 @@ export default function BeritaAcara() {
             'waiting_student_confirmation',
           ].includes(p.status) && statusAtribut(p, localDrafts) === 'LENGKAP'
       ),
-      checklist: scope.filter(
+      checklist: prodiStudents.filter(
         (p) =>
           p.status === 'confirmed_by_student' &&
           statusAtribut(p, localDrafts) === 'LENGKAP' &&
           statusKonfirmasi(p) === 'TERKONFIRMASI'
       ),
-      ajukan: scope.filter(
+      ajukan: prodiStudents.filter(
         (p) =>
           ['final_checked_akademik', 'confirmed_by_student'].includes(p.status) &&
           statusAtribut(p, localDrafts) === 'LENGKAP' &&
           statusKonfirmasi(p) === 'TERKONFIRMASI'
       ),
-    }
-  }, [selectedStudents, draftIncludedStudents, localDrafts, skorsingNotesMap])
-
-  const ajukanScope =
-    selectedStudents.length > 0
-      ? selectedStudents.filter(
-          (st) => !resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).excluded
-        )
-      : draftIncludedStudents
+    }),
+    [prodiStudents, localDrafts]
+  )
 
   const canAjukanKaprodi =
-    ajukanScope.length > 0 &&
-    targets.ajukan.length === ajukanScope.length &&
-    ajukanScope.every((st) => statusAtribut(st, localDrafts) === 'LENGKAP') &&
-    ajukanScope.every((st) => statusKonfirmasi(st) === 'TERKONFIRMASI')
+    prodiStudents.length > 0 &&
+    targets.ajukan.length === prodiStudents.length &&
+    allAtributLengkap &&
+    allConfirmed
 
-  const skorsingInSend = useMemo(
+  const needRevision = prodiStudents.filter((p) => p.status === 'student_revision_requested')
+
+  const returnedBaList = useMemo(
     () =>
-      targets.send.filter(
-        (st) => resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).active
+      enrichedPengajuan.filter(
+        (p) => String(p.prodiId) === selectedProdiId && isBaRevision(p.beritaAcaraStatus)
       ),
-    [targets.send, localDrafts, skorsingNotesMap]
+    [enrichedPengajuan, selectedProdiId]
   )
 
   const baGroups = useMemo(() => {
@@ -2705,7 +2148,7 @@ export default function BeritaAcara() {
             tanggalYudisium: resolvedTanggal,
             tanggalRaw: resolvedTanggalRaw,
             nomorSurat: resolvedNomor || '-',
-            status: p.beritaAcaraStatus || 'Diajukan ke Kaprodi',
+            status: p.beritaAcaraStatus || 'submitted',
             students: [],
           })
         }
@@ -2755,41 +2198,15 @@ export default function BeritaAcara() {
   const safePage = Math.min(page, totalPages)
   const slice = (list) => list.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
-  const visibleStudentIds = useMemo(
-    () => filteredStudents.map((st) => String(st.id)),
-    [filteredStudents]
-  )
-  const allVisibleSelected =
-    activeTab === 'active' &&
-    hasReturnedBa &&
-    visibleStudentIds.length > 0 &&
-    visibleStudentIds.every((id) => selectedSet.has(id))
-
-  const toggleSelectStudent = (id) => {
-    const key = String(id)
-    setSelectedIds((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
-    )
-  }
-
-  const toggleSelectAllVisible = () => {
-    if (allVisibleSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !visibleStudentIds.includes(id)))
-    } else {
-      setSelectedIds((prev) => [...new Set([...prev, ...visibleStudentIds])])
-    }
-  }
-
   const handleSaveStudentDraft = async (student, formValues) => {
     setSavingStudent(true)
     try {
       const res = await savePenilaian(student.id, toPenilaianPayload(formValues))
       const fromServer = res ? extractStudentDraft(res) : {}
       const finalDraft = mergeDrafts(fromServer, formValues)
-      const key = String(student.id)
 
       setLocalDrafts((prev) => {
-        const next = { ...prev, [key]: finalDraft }
+        const next = { ...prev, [student.id]: finalDraft }
         writeJsonStorage(DRAFTS_STORAGE_KEY, next)
         return next
       })
@@ -2816,7 +2233,7 @@ export default function BeritaAcara() {
     if (!url) {
       flash(
         'error',
-        `Tautan file ${label} untuk ${getStudentDisplayIdentity(student).nama} belum dilampirkan dari server.`
+        `Tautan file ${label} untuk ${getStudentDisplayIdentity(student).nama} belum dilampirkan dari server. Silakan cek detail berkas di menu Pengajuan Yudisium.`
       )
       return
     }
@@ -2846,63 +2263,26 @@ export default function BeritaAcara() {
     return out
   }
 
-  const ensureDraftBeritaAcaraId = async (fallbackBaId, studentList) => {
-    if (fallbackBaId) return fallbackBaId
-    if (!effectiveEvent?.id || !selectedProdiId) return null
-
-    const created = await createBeritaAcaraDraft({
-      yudisium_event_id: Number(effectiveEvent.id),
-      program_studi_id: Number(selectedProdiId),
-      pengajuan_ids: studentList.map((st) => Number(st.id)),
-      nomor_surat: nomorSurat.trim() || undefined,
-      tanggal_surat: tanggalSurat || undefined,
-      periode: effectiveEvent?.periode || undefined,
-    })
-
-    return created?.id ?? created?.berita_acara_id ?? created?.berita_acara?.id ?? null
-  }
-
   const handleBulkSend = async () => {
     setBusy(true)
-    const fallbackBaId =
-      enrichedPengajuan.find(
-        (p) =>
-          String(p.prodiId) === selectedProdiId &&
-          String(p.baEventId || p.eventId || '') === String(effectiveEvent?.id || '') &&
-          Boolean(p.beritaAcaraId)
-      )?.beritaAcaraId || null
-
-    let sharedBaId = fallbackBaId
-    if (!sharedBaId && targets.send.length > 0) {
-      try {
-        sharedBaId = await ensureDraftBeritaAcaraId(null, targets.send)
-      } catch {
-        sharedBaId = null
-      }
-    }
-
     const out = await runBulk(targets.send, async (st) => {
-      const baId =
-        st.beritaAcaraId ||
-        st.raw?.berita_acara_id ||
-        st.raw?.berita_acara?.id ||
-        sharedBaId
-      if (!baId) {
-        throw new Error('Draft Berita Acara belum tersedia di server untuk mahasiswa ini.')
-      }
-      await kirimDraftBeritaAcara(baId, { pengajuan_id: Number(st.id) })
+      const baId = st.beritaAcaraId || st.raw?.berita_acara_id || st.raw?.berita_acara?.id || null
+      await kirimDraftBeritaAcara(baId, {
+        pengajuan_id: Number(st.id),
+        yudisium_event_id: effectiveEvent ? Number(effectiveEvent.id) : undefined,
+        program_studi_id: selectedProdiId ? Number(selectedProdiId) : undefined,
+      })
     })
-
     setBusy(false)
     setConfirm(null)
-    setSelectedIds([])
     setResults({
       title: 'Draft Berita Acara Berhasil Diproses!',
       subtitle: `Proses draft Berita Acara telah berhasil dijalankan untuk ${
         out.filter((x) => x.ok).length
       } mahasiswa Prodi ${selectedProdi?.kode || ''}.`,
       results: out,
-      footnote: 'Periksa status terbaru mahasiswa pada tabel setelah proses pengiriman draf selesai.',
+      footnote:
+        'Periksa status terbaru mahasiswa pada tabel setelah proses pengiriman draf selesai.',
       ctaLabel: 'Selesai',
     })
     loadAll()
@@ -2913,7 +2293,6 @@ export default function BeritaAcara() {
     const out = await runBulk(targets.checklist, (st) => checklistAkhir(st.id))
     setBusy(false)
     setConfirm(null)
-    setSelectedIds([])
     setResults({
       title: 'Hasil Checklist Akhir',
       subtitle: 'Mahasiswa yang lolos checklist akhir siap diajukan ke Kaprodi.',
@@ -2950,37 +2329,30 @@ export default function BeritaAcara() {
 
       const existingBaId =
         targets.ajukan.find((p) => p.beritaAcaraId)?.beritaAcaraId ||
-        enrichedPengajuan.find(
-          (p) =>
-            String(p.prodiId) === selectedProdiId &&
-            String(p.baEventId || p.eventId || '') === String(effectiveEvent?.id || '') &&
-            Boolean(p.beritaAcaraId)
-        )?.beritaAcaraId ||
-        null
+        submittedBaMap[String(targets.ajukan[0]?.id)]?.baId
 
-      const payload = {
+      const created = await ajukanBeritaAcara(existingBaId, {
         yudisium_event_id: Number(effectiveEvent.id),
         program_studi_id: Number(selectedProdiId),
         pengajuan_ids: targets.ajukan.map((p) => Number(p.id)),
-      }
+      })
 
-      const resolvedBaId =
-        existingBaId || (await ensureDraftBeritaAcaraId(null, targets.ajukan))
-
-      if (!resolvedBaId) {
-        throw new Error('Tidak dapat membuat atau menemukan ID Berita Acara di server.')
-      }
-
-      const created = await ajukanBeritaAcara(resolvedBaId, payload)
-      const baId = created?.id ?? created?.berita_acara_id ?? created?.berita_acara?.id ?? resolvedBaId
+      const baId =
+        created?.id ?? created?.berita_acara_id ?? created?.berita_acara?.id ?? existingBaId
 
       const meta = {}
-      if (nomorSurat.trim()) meta.nomor_surat = nomorSurat.trim()
-      if (tanggalSurat) meta.tanggal_surat = tanggalSurat
+      if (nomorSurat.trim()) {
+        meta.nomor_surat = nomorSurat.trim()
+        meta.nomor_dokumen = nomorSurat.trim()
+      }
+      if (tanggalSurat) {
+        meta.tanggal_surat = tanggalSurat
+        meta.tanggal_dokumen = tanggalSurat
+      }
       if (effectiveEvent?.periode) meta.periode = effectiveEvent.periode
 
       let metaFailed = ''
-      if (baId && Object.keys(meta).length > 0) {
+      if (baId && !String(baId).startsWith('ba-') && Object.keys(meta).length > 0) {
         try {
           await updateBeritaAcaraMeta(baId, meta)
         } catch (err) {
@@ -2989,13 +2361,29 @@ export default function BeritaAcara() {
       }
 
       const groupKey = baId ? String(baId) : `ba-${selectedProdiId}-${effectiveEvent.id}`
+      const configEntry = {
+        nomorSurat: nomorSurat.trim(),
+        tanggalSurat,
+        eventId: String(effectiveEvent.id),
+        periode: periodeLabel,
+      }
+      setSavedConfigs((prev) => {
+        const next = {
+          ...prev,
+          [configScopeKey]: configEntry,
+        }
+        writeJsonStorage(CONFIG_STORAGE_KEY, next)
+        return next
+      })
+
       setSubmittedBaMap((prev) => {
         const next = { ...prev }
         targets.ajukan.forEach((st) => {
           next[String(st.id)] = {
             baId: baId || groupKey,
             groupKey,
-            status: 'Diajukan ke Kaprodi',
+            status: 'submitted',
+            rawStatus: 'submitted',
             nomorSurat: nomorSurat.trim(),
             tanggalSurat,
             periode: periodeLabel,
@@ -3006,7 +2394,6 @@ export default function BeritaAcara() {
         return next
       })
 
-      setSelectedIds([])
       setConfirm(null)
       await loadAll()
       flash(
@@ -3050,7 +2437,7 @@ export default function BeritaAcara() {
             nama: idInfo.nama,
             nim: idInfo.nim,
             predikat: getPredikatKelulusan(st, localDrafts),
-            draft: localDrafts[String(st.id)] || localDrafts[st.id] || extractStudentDraft(st),
+            draft: localDrafts[st.id] || extractStudentDraft(st),
           }
         }),
       },
@@ -3071,32 +2458,26 @@ export default function BeritaAcara() {
         baGroup.tanggalRaw
       )
 
-      setPreview((prev) => {
-        if (!prev) return null
-        return {
-          ...prev,
-          html: data?.html || '',
-          loading: false,
-          error: '',
-          draftDocData: {
-            ...prev.draftDocData,
-            nomorSurat: apiNomor || prev.draftDocData?.nomorSurat || '-',
-            tanggalFormatted: apiTanggalRaw
-              ? formatDate(apiTanggalRaw)
-              : prev.draftDocData?.tanggalFormatted || '-',
-          },
-        }
-      })
+      setPreview((prev) => ({
+        ...prev,
+        html: data?.html || '',
+        loading: false,
+        error: '',
+        draftDocData: {
+          ...prev.draftDocData,
+          nomorSurat: apiNomor || prev.draftDocData?.nomorSurat || '-',
+          tanggalFormatted: apiTanggalRaw
+            ? formatDate(apiTanggalRaw)
+            : prev.draftDocData?.tanggalFormatted || '-',
+        },
+      }))
     } catch (err) {
-      setPreview((prev) => {
-        if (!prev) return null
-        return {
-          ...prev,
-          html: '',
-          loading: false,
-          error: prev.draftDocData?.rows?.length ? '' : errorMessage(err, 'Gagal memuat pratinjau'),
-        }
-      })
+      setPreview((prev) => ({
+        ...prev,
+        html: '',
+        loading: false,
+        error: prev.draftDocData?.rows?.length ? '' : errorMessage(err, 'Gagal memuat pratinjau'),
+      }))
     }
   }
 
@@ -3104,12 +2485,6 @@ export default function BeritaAcara() {
     const formattedDate = tanggalSurat
       ? formatDate(tanggalSurat)
       : formatDate(new Date().toISOString().slice(0, 10))
-    const rowsSource =
-      selectedStudents.length > 0
-        ? selectedStudents.filter(
-            (st) => !resolveSkorsingInfo(st, localDrafts, skorsingNotesMap).excluded
-          )
-        : draftIncludedStudents
 
     setPreview({
       baId: null,
@@ -3123,14 +2498,14 @@ export default function BeritaAcara() {
         nomorSurat: nomorSurat.trim() || '-',
         tanggalFormatted: formattedDate,
         periodeLabel: periodeLabel || 'Periode Yudisium Aktif',
-        rows: rowsSource.map((st) => {
+        rows: prodiStudents.map((st) => {
           const idInfo = getStudentDisplayIdentity(st)
           return {
             id: st.id,
             nama: idInfo.nama,
             nim: idInfo.nim,
             predikat: getPredikatKelulusan(st, localDrafts),
-            draft: localDrafts[String(st.id)] || localDrafts[st.id] || extractStudentDraft(st),
+            draft: localDrafts[st.id] || extractStudentDraft(st),
           }
         }),
       },
@@ -3138,7 +2513,7 @@ export default function BeritaAcara() {
   }
 
   const handleDownload = async (baId) => {
-    if (!baId) {
+    if (!baId || String(baId).startsWith('ba-')) {
       window.print()
       return
     }
@@ -3166,7 +2541,6 @@ export default function BeritaAcara() {
   const switchTab = (tab) => {
     setActiveTab(tab)
     setSelectedBaKey(null)
-    setSelectedIds([])
     setSearch('')
     setFilterAtribut('')
     setFilterKonfirmasi('')
@@ -3201,7 +2575,7 @@ export default function BeritaAcara() {
               onClick={() => setProfileOpen((prev) => !prev)}
               className="flex items-center gap-2 rounded-xl p-1 transition hover:bg-[#F8FAFC] sm:gap-2.5 sm:p-1.5"
             >
-              <ProfileAvatar photo={user?.avatar} />
+              <ProfileAvatar photo={user?.avatar || user?.photo} />
               <span className="hidden max-w-[200px] truncate text-[12px] font-bold text-[#1E293B] sm:inline">
                 {displayName}
               </span>
@@ -3363,7 +2737,7 @@ export default function BeritaAcara() {
               Pilih Program Studi Berita Acara
             </h3>
             <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {effectiveProdis.map((p) => {
+              {prodis.map((p) => {
                 const list = enrichedPengajuan.filter(
                   (s) => String(s.prodiId) === String(p.id) && !s.beritaAcaraGroupKey
                 )
@@ -3377,7 +2751,6 @@ export default function BeritaAcara() {
                     type="button"
                     onClick={() => {
                       setPickedProdiId(String(p.id))
-                      setSelectedIds([])
                       setSearch('')
                       setPage(1)
                       if (activeTab === 'history') switchTab('active')
@@ -3417,10 +2790,13 @@ export default function BeritaAcara() {
                   </button>
                 )
               })}
+              {!loading && prodis.length === 0 && (
+                <p className="col-span-full text-[11px] text-[#94A3B8]">Belum ada program studi.</p>
+              )}
             </div>
           </section>
 
-          {hasReturnedBa && (
+          {(returnedBaList.length > 0 || needRevision.length > 0) && (
             <section className="mt-5 rounded-2xl border border-[#FCD34D] bg-[#FFFBEB] p-4 text-[#92400E]">
               <div className="flex items-start gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#92400E] text-white">
@@ -3428,20 +2804,20 @@ export default function BeritaAcara() {
                 </div>
                 <div className="text-[11px]">
                   <h4 className="font-bold text-[#78350F]">
-                    Berita Acara Prodi {selectedProdi?.kode || ''} Dikembalikan oleh{' '}
-                    {returnSourceSummary}
+                    {returnedBaList.length > 0
+                      ? `Berita Acara Prodi ${selectedProdi?.kode || ''} Dikembalikan oleh Pejabat Pengesah`
+                      : `Terdapat Permintaan Perbaikan Data Mahasiswa Prodi ${selectedProdi?.kode || ''}`}
                   </h4>
-                  <p className="mt-0.5 text-[10.5px] text-[#92400E]">
-                    Terdapat catatan perbaikan pada draf Berita Acara. Centang mahasiswa pada kolom
-                    Pilih untuk menandai skorsing &amp; mengeluarkan dari draf bila diperlukan.
+                  <p className="mt-0.5 leading-4 text-[#92400E]">
+                    Terdapat catatan perbaikan pada data atribut kelulusan mahasiswa berikut:
                   </p>
-                  <ul className="mt-1.5 space-y-0.5 text-[10.5px] font-medium text-[#78350F]">
-                    {returnedBaStudents.map((s, i) => {
-                      const notes = [...getBaReturnNotes(s), ...getRevisionNotes(s)]
+                  <ul className="mt-1 space-y-0.5 text-[10.5px] font-medium text-[#78350F]">
+                    {(returnedBaList.length > 0 ? returnedBaList : needRevision).map((s, i) => {
+                      const notes = getRevisionNotes(s)
                       const idInfo = getStudentDisplayIdentity(s)
                       return (
                         <li key={s.id}>
-                          ({i + 1}) <strong>{idInfo.nama}</strong> ({s.returnSourceLabel})
+                          ({i + 1}) <strong>{idInfo.nama}</strong>
                           {notes.length > 0
                             ? ` — ${notes.join('; ')}`
                             : ' — Periksa kembali kesesuaian atribut dengan berkas asli.'}
@@ -3507,44 +2883,28 @@ export default function BeritaAcara() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-[13.5px] font-bold text-[#0F172A]">
-                    {activeTab === 'active' ? (
-                      <>
-                        Daftar Mahasiswa {selectedProdi?.kode || ''} •{' '}
-                        {prodiStudents.length === 0 ? (
-                          <span className="font-normal text-[#94A3B8]">Belum Aktif</span>
-                        ) : (
-                          <span>{effectiveEvent?.nama_event || 'Periode Aktif'}</span>
-                        )}
-                      </>
-                    ) : selectedBa ? (
-                      `Histori Berita Acara Yudisium - ${selectedBa.eventNama}`
+              <h3 className="text-[13.5px] font-bold text-[#0F172A]">
+                {activeTab === 'active' ? (
+                  <>
+                    Daftar Mahasiswa {selectedProdi?.kode || ''} •{' '}
+                    {prodiStudents.length === 0 ? (
+                      <span className="font-normal text-[#94A3B8]">Belum Aktif</span>
                     ) : (
-                      'Histori Berita Acara Yudisium'
+                      <span>{effectiveEvent?.nama_event || 'Periode Aktif'}</span>
                     )}
-                  </h3>
-                  {activeTab === 'active' && hasReturnedBa && (
-                    <p className="mt-1 text-[10px] text-[#64748B]">
-                      Centang kotak di sebelah nomor apabila mahasiswa perlu dikeluarkan dari draf
-                      karena status skorsing.
-                    </p>
-                  )}
-                </div>
-
-                {activeTab === 'active' && hasReturnedBa && (
-                  <button
-                    type="button"
-                    disabled={selectedStudents.length === 0}
-                    onClick={() => setSkorsingModalOpen(true)}
-                    className="inline-flex h-[34px] items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 text-[10px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-55"
-                  >
-                    <ShieldAlert size={13} />
-                    Tandai Skorsing &amp; Keluarkan dari Draft ({selectedStudents.length})
-                  </button>
+                  </>
+                ) : selectedBa ? (
+                  `Histori Berita Acara Yudisium - ${selectedBa.eventNama}`
+                ) : (
+                  'Histori Berita Acara Yudisium'
                 )}
-              </div>
+              </h3>
+              {activeTab === 'history' && (
+                <p className="mt-0.5 text-[10.5px] leading-relaxed text-[#64748B]">
+                  Berita acara yudisium yang sudah dikirim ke Kaprodi tampil di sini. Mahasiswa di
+                  dalam histori ini tidak dapat diajukan kembali.
+                </p>
+              )}
 
               <div className="mt-3.5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
                 <div className="relative w-full sm:w-[270px] md:w-[310px]">
@@ -3620,14 +2980,14 @@ export default function BeritaAcara() {
               ) : activeTab === 'active' && prodiStudents.length === 0 ? (
                 <EmptyStateCard
                   title="Belum Ada Mahasiswa Siap Diproses"
-                  description="Pengajuan mahasiswa harus diperiksa dan diverifikasi terlebih dahulu."
+                  description="Pengajuan mahasiswa harus diperiksa dan diverifikasi terlebih dahulu. Data akan muncul otomatis setelah Staf Akademik menyelesaikan pemeriksaan."
                   buttonLabel="Ke Halaman Pengajuan Yudisium"
                   onAction={() => navigate('/admin/pengajuan-yudisium')}
                 />
               ) : showingGroups && baGroups.length === 0 ? (
                 <EmptyStateCard
                   title="Belum Ada Histori Berita Acara"
-                  description="Belum ada dokumen Berita Acara yang selesai disahkan dan dikirimkan ke Kaprodi."
+                  description="Belum ada dokumen Berita Acara yang selesai disahkan dan dikirimkan ke Kaprodi pada periode sebelumnya."
                 />
               ) : showingGroups ? (
                 <table className="w-full min-w-[640px] border-collapse">
@@ -3672,26 +3032,19 @@ export default function BeritaAcara() {
                         </td>
                       </tr>
                     ))}
+                    {filteredBaGroups.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-10 text-center text-[11px] text-[#94A3B8]">
+                          Tidak ada periode berita acara yang cocok dengan pencarian.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full min-w-[760px] border-collapse">
+                <table className="w-full min-w-[700px] border-collapse">
                   <thead>
                     <tr className="border-y border-[#E2E8F0] bg-[#F8FAFC]">
-                      {activeTab === 'active' && hasReturnedBa && (
-                        <th className={`${thCls} w-14 text-center`}>
-                          <div className="inline-flex items-center gap-1.5">
-                            <input
-                              type="checkbox"
-                              aria-label="Pilih semua mahasiswa"
-                              checked={allVisibleSelected}
-                              onChange={toggleSelectAllVisible}
-                              className="h-3.5 w-3.5 cursor-pointer accent-[#0A477F]"
-                            />
-                            <span>PILIH</span>
-                          </div>
-                        </th>
-                      )}
                       <th className={thCls}>NO</th>
                       <th className={thCls}>MAHASISWA</th>
                       <th className={thCls}>PREDIKAT KELULUSAN</th>
@@ -3706,10 +3059,8 @@ export default function BeritaAcara() {
                       const attrStatus = statusAtribut(st, localDrafts)
                       const konfStatus = statusKonfirmasi(st)
                       const predikat = getPredikatKelulusan(st, localDrafts)
-                      const skorsing = resolveSkorsingInfo(st, localDrafts, skorsingNotesMap)
                       const isRev = konfStatus === 'PERLU REVISI'
                       const isIncomplete = attrStatus === 'BELUM LENGKAP'
-                      const isChecked = selectedSet.has(String(st.id))
                       const initials =
                         idInfo.nama
                           .split(' ')
@@ -3720,27 +3071,7 @@ export default function BeritaAcara() {
                           .toUpperCase() || 'MH'
 
                       return (
-                        <tr
-                          key={st.id}
-                          className={
-                            skorsing.excluded
-                              ? 'bg-rose-50/50 opacity-75'
-                              : isChecked
-                              ? 'bg-[#EEF4FF]/50'
-                              : 'hover:bg-[#F8FAFC]'
-                          }
-                        >
-                          {activeTab === 'active' && hasReturnedBa && (
-                            <td className="px-4 py-3 text-center">
-                              <input
-                                type="checkbox"
-                                aria-label={`Pilih ${idInfo.nama}`}
-                                checked={isChecked}
-                                onChange={() => toggleSelectStudent(st.id)}
-                                className="h-3.5 w-3.5 cursor-pointer accent-[#0A477F]"
-                              />
-                            </td>
-                          )}
+                        <tr key={st.id} className="hover:bg-[#F8FAFC]">
                           <td className="whitespace-nowrap px-4 py-3 text-[10.5px] text-[#64748B] sm:px-5">
                             {String((safePage - 1) * PAGE_SIZE + idx + 1).padStart(2, '0')}
                           </td>
@@ -3750,16 +3081,9 @@ export default function BeritaAcara() {
                                 {initials}
                               </div>
                               <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <p className="truncate text-[11px] font-bold text-[#0F172A]">
-                                    {idInfo.nama}
-                                  </p>
-                                  {skorsing.excluded && (
-                                    <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[8px] font-extrabold text-rose-700">
-                                      DIKELUARKAN (SKORSING)
-                                    </span>
-                                  )}
-                                </div>
+                                <p className="truncate text-[11px] font-bold text-[#0F172A]">
+                                  {idInfo.nama}
+                                </p>
                                 <p className="text-[8.5px] text-[#64748B]">{idInfo.nim}</p>
                               </div>
                             </div>
@@ -3767,13 +3091,13 @@ export default function BeritaAcara() {
                           <td className="whitespace-nowrap px-4 py-3 text-[10.5px] font-medium text-[#334155] sm:px-5">
                             {predikat}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 sm:px-5">
+                          <td className="whitespace-nowrap px-4 py-3 text-[10.5px] sm:px-5">
                             <StatusBadgeAtribut status={attrStatus} />
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 sm:px-5">
+                          <td className="whitespace-nowrap px-4 py-3 text-[10.5px] sm:px-5">
                             <StatusBadgeKonfirmasi status={konfStatus} />
                           </td>
-                          <td className="whitespace-nowrap px-4 py-3 sm:px-5">
+                          <td className="whitespace-nowrap px-4 py-3 text-[10.5px] sm:px-5">
                             <button
                               type="button"
                               onClick={() => setEditingStudent(st)}
@@ -3790,6 +3114,13 @@ export default function BeritaAcara() {
                         </tr>
                       )
                     })}
+                    {filteredStudents.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-10 text-center text-[11px] text-[#94A3B8]">
+                          Tidak ada mahasiswa yang cocok dengan filter pencarian.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               )}
@@ -3831,7 +3162,7 @@ export default function BeritaAcara() {
 
           {activeTab === 'active' && prodiStudents.length > 0 && (
             <section className="mt-4 flex flex-col justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs lg:flex-row lg:items-center">
-              <div className="flex items-start gap-2.5 text-[10.5px] leading-relaxed text-[#475569] lg:max-w-[400px]">
+              <div className="flex items-start gap-2.5 text-[10.5px] leading-relaxed text-[#475569] lg:max-w-[380px]">
                 <CheckCircle2
                   size={16}
                   className={`mt-0.5 shrink-0 ${
@@ -3839,26 +3170,18 @@ export default function BeritaAcara() {
                   }`}
                 />
                 <span>
-                  {hasReturnedBa ? (
-                    <>
-                      {draftIncludedStudents.length} mahasiswa {selectedProdi?.kode || ''} siap
-                      diteruskan ke Kaprodi • <strong>{excludedCount} dikeluarkan</strong> karena
-                      skorsing
-                    </>
-                  ) : canAjukanKaprodi ? (
-                    `Seluruh mahasiswa ${selectedProdi?.kode || ''} telah mengonfirmasi draft. Siap diteruskan ke Kaprodi!`
-                  ) : !allAtributLengkap ? (
-                    `Lengkapi atribut mahasiswa (${countLengkap}/${draftIncludedStudents.length} lengkap) sebelum mengirim draft.`
-                  ) : (
-                    `Menunggu konfirmasi mahasiswa (${countTerkonfirmasi}/${draftIncludedStudents.length} terkonfirmasi).`
-                  )}
+                  {canAjukanKaprodi
+                    ? `Seluruh mahasiswa ${selectedProdi?.kode || ''} telah lengkap dan terkonfirmasi. Siap diteruskan ke Kaprodi!`
+                    : !allAtributLengkap
+                    ? `Lengkapi seluruh atribut mahasiswa (${countLengkap}/${prodiStudents.length} lengkap) agar draft Berita Acara dapat dikirim dan diajukan.`
+                    : `Menunggu konfirmasi seluruh mahasiswa (${countTerkonfirmasi}/${prodiStudents.length} terkonfirmasi) sebelum dikirim ke Kaprodi.`}
                 </span>
               </div>
 
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
                 <button
                   type="button"
-                  disabled={!allAtributLengkap && selectedStudents.length === 0}
+                  disabled={!allAtributLengkap}
                   onClick={openActiveDraftPreview}
                   className={outlineBtn}
                 >
@@ -3867,20 +3190,11 @@ export default function BeritaAcara() {
 
                 <button
                   type="button"
-                  disabled={targets.send.length === 0}
+                  disabled={targets.send.length === 0 || !allAtributLengkap}
                   onClick={() => setConfirm('send')}
                   className={outlineBtn}
                 >
                   Kirim Draft ke Mahasiswa <Send size={13} />
-                </button>
-
-                <button
-                  type="button"
-                  disabled={targets.checklist.length === 0}
-                  onClick={() => setConfirm('checklist')}
-                  className={outlineBtn}
-                >
-                  Checklist Akhir <ListChecks size={13} />
                 </button>
 
                 <button
@@ -3899,13 +3213,8 @@ export default function BeritaAcara() {
 
       {editingStudent && (
         <StudentBeritaAcaraModal
-          key={editingStudent.id}
           student={editingStudent}
-          initialDraft={
-            localDrafts[String(editingStudent.id)] ||
-            localDrafts[editingStudent.id] ||
-            extractStudentDraft(editingStudent)
-          }
+          initialDraft={localDrafts[editingStudent.id] || extractStudentDraft(editingStudent)}
           saving={savingStudent}
           fetchStudentDetail={getPengajuanStaf}
           onClose={() => setEditingStudent(null)}
@@ -3914,21 +3223,11 @@ export default function BeritaAcara() {
         />
       )}
 
-      {skorsingModalOpen && hasReturnedBa && (
-        <SkorsingBulkModal
-          students={selectedStudents}
-          skorsingNotesMap={skorsingNotesMap}
-          onClose={() => setSkorsingModalOpen(false)}
-          onConfirmExclude={handleConfirmExcludeSkorsing}
-        />
-      )}
-
       {confirm === 'send' && (
         <SendDraftModal
           prodiKode={selectedProdi?.kode}
           periodeLabel={effectiveEvent?.nama_event || '-'}
           rows={targets.send}
-          skorsingRows={skorsingInSend}
           busy={busy}
           onClose={() => setConfirm(null)}
           onConfirm={handleBulkSend}

@@ -30,9 +30,44 @@ import {
 } from '../../services/riwayat'
 
 const PAGE_SIZE = 10
-const LIST_ENDPOINT = '/admin/riwayat'
-const SUMMARY_ENDPOINT = '/admin/riwayat/ringkasan'
-const USERS_ENDPOINT = '/admin/users'
+const SKORSING_META_STORAGE_KEY = 'siyudis_skorsing_meta_v1'
+
+const LIST_ENDPOINTS = [
+  '/admin/riwayat',
+  '/super-admin/riwayat',
+  '/riwayat',
+  '/riwayat-perubahan',
+]
+
+const SUMMARY_ENDPOINTS = [
+  '/admin/riwayat/ringkasan',
+  '/super-admin/riwayat/ringkasan',
+  '/riwayat/ringkasan',
+]
+
+function readSkorsingMetaMap() {
+  try {
+    const raw = localStorage.getItem(SKORSING_META_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeSkorsingMeta(userId, meta) {
+  try {
+    const map = readSkorsingMetaMap()
+    if (meta === null) {
+      delete map[String(userId)]
+    } else {
+      map[String(userId)] = meta
+    }
+    localStorage.setItem(SKORSING_META_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 class PageErrorBoundary extends Component {
   constructor(props) {
@@ -64,6 +99,23 @@ class PageErrorBoundary extends Component {
     }
     return this.props.children
   }
+}
+
+async function fetchFirstAvailable(endpoints, params = {}) {
+  let lastError = null
+  for (const ep of endpoints) {
+    try {
+      const data = await api.get(ep, { params })
+      return { ok: true, data, endpoint: ep, error: null }
+    } catch (err) {
+      lastError = err
+      const status = err?.status ?? err?.response?.status
+      if (status === 401 || status === 403) {
+        return { ok: false, data: null, endpoint: ep, error: err }
+      }
+    }
+  }
+  return { ok: false, data: null, endpoint: null, error: lastError }
 }
 
 // ==========================================
@@ -162,7 +214,6 @@ const ROLE_STYLE = {
 const TYPE_STYLE = {
   'Pengajuan Revisi': 'bg-[#FFF8E1] text-[#B45309] border-[#FDE68A]',
   Dikembalikan: 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]',
-  Skorsing: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FCA5A5]',
   'Perubahan Data & Berkas': 'bg-[#EEF4FF] text-[#1D4ED8] border-[#BFDBFE]',
   'Pengesahan Berita Acara': 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]',
 }
@@ -279,7 +330,6 @@ function formatDetailValue(val) {
 
 function mapKategoriType(rawType = '') {
   const s = extractRoleLabel(rawType).toLowerCase()
-  if (s.includes('skorsing')) return 'Skorsing'
   if (s.includes('revisi')) return 'Pengajuan Revisi'
   if (s.includes('kembali') || s.includes('tolak') || s.includes('reject')) return 'Dikembalikan'
   if (s.includes('sah') || s.includes('approve') || s.includes('setuju') || s.includes('ttd')) {
@@ -302,12 +352,7 @@ function mapModulName(rawModule = '') {
   if (lower.includes('berita_acara') || lower.includes('berita acara')) return 'Berita Acara'
   if (lower.includes('form') && lower.includes('pengajuan')) return 'Form Pengajuan'
   if (lower.includes('pengajuan')) return 'Pengajuan Yudisium'
-  if (
-    lower.includes('role') ||
-    lower.includes('user') ||
-    lower.includes('pengguna') ||
-    lower.includes('akses')
-  ) {
+  if (lower.includes('role') || lower.includes('user') || lower.includes('pengguna') || lower.includes('akses')) {
     return 'Manajemen Role'
   }
   if (lower.includes('panduan') || lower.includes('dokumen')) return 'Panduan & Dokumen'
@@ -356,12 +401,7 @@ function normalizeRiwayatRow(raw) {
     raw.nilai_lama ??
     (details.length > 0
       ? details
-          .map(
-            (d) =>
-              `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(
-                d.nilai_lama ?? d.before
-              )}`
-          )
+          .map((d) => `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(d.nilai_lama ?? d.before)}`)
           .join('\n')
       : 'Tidak ada data kondisi sebelumnya yang tercatat.')
 
@@ -373,12 +413,7 @@ function normalizeRiwayatRow(raw) {
     raw.keterangan ??
     (details.length > 0
       ? details
-          .map(
-            (d) =>
-              `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(
-                d.nilai_baru ?? d.after
-              )}`
-          )
+          .map((d) => `${extractRoleLabel(d.field || d.kolom || 'Field')}: ${formatDetailValue(d.nilai_baru ?? d.after)}`)
           .join('\n')
       : raw.deskripsi || '-')
 
@@ -404,7 +439,8 @@ function normalizeRiwayatRow(raw) {
     title:
       extractRoleLabel(raw.judul || raw.title || raw.aksi || raw.action || mappedType) ||
       mappedType,
-    subtitle: extractRoleLabel(raw.sub_judul || raw.subtitle || mappedModule) || '-',
+    subtitle:
+      extractRoleLabel(raw.sub_judul || raw.subtitle || mappedModule) || '-',
     before: formatDetailValue(beforeText),
     after: formatDetailValue(afterText),
     details,
@@ -432,22 +468,23 @@ function extractRiwayatCollection(payload) {
   return { items: [], total: 0, lastPage: 1, currentPage: 1 }
 }
 
-function normalizeSuspendedMahasiswa(rawUser) {
+function normalizeSuspendedMahasiswa(rawUser, metaMap = {}) {
   if (!rawUser || typeof rawUser !== 'object') return null
+  const saved = metaMap[String(rawUser.id)] || {}
   const prodiObj = rawUser.program_studi || rawUser.programStudi || rawUser.prodi || {}
   const prodiName =
-    extractRoleLabel(
-      prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj
-    ) || '-'
+    extractRoleLabel(prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj) || '-'
 
-  const startSource =
-    rawUser.skorsing_mulai || rawUser.tanggal_mulai_skorsing || rawUser.updated_at
-  const startDate = toInputDate(startSource ? new Date(startSource) : new Date())
-  const durationValue = Number(rawUser.durasi_skorsing ?? rawUser.skorsing_durasi ?? 4) || 4
-  const durationUnit = extractRoleLabel(rawUser.satuan_skorsing || rawUser.skorsing_satuan || 'Bulan')
-  const rawEndDate = rawUser.skorsing_berakhir || rawUser.tanggal_berakhir_skorsing || ''
-  const endDate = rawEndDate ? toInputDate(new Date(rawEndDate)) : ''
-  const isSuspended = rawUser.is_active === false || rawUser.is_active === 0
+  const startDate =
+    saved.startDate || toInputDate(rawUser.updated_at ? new Date(rawUser.updated_at) : new Date())
+  const durationValue = saved.durationValue ?? 4
+  const durationUnit = saved.durationUnit || 'Bulan'
+  const endDate = saved.endDate || computeEndDate(startDate, durationValue, durationUnit)
+  const isSuspended =
+    rawUser.is_active === false ||
+    rawUser.is_active === 0 ||
+    String(rawUser.status || '').toLowerCase() === 'suspended' ||
+    String(rawUser.status || '').toLowerCase() === 'diskors'
 
   return {
     id: rawUser.id,
@@ -459,14 +496,17 @@ function normalizeSuspendedMahasiswa(rawUser) {
     startDate,
     endDate,
     reason:
-      extractRoleLabel(rawUser.alasan_skorsing || rawUser.catatan_skorsing) ||
+      saved.reason ||
+      rawUser.alasan_skorsing ||
+      rawUser.suspension_reason ||
       'Akun mahasiswa dinonaktifkan / dalam masa skorsing berdasarkan keputusan departemen.',
     active: isSuspended,
     statusLabel: isSuspended
-      ? endDate
-        ? `Diskors s.d. ${formatDisplayDate(endDate)}`
-        : 'Akun Nonaktif / Diskors'
-      : 'Aktif',
+      ? saved.statusLabel ||
+        (saved.endDate
+          ? `Diskors ${durationValue} ${durationUnit} (s.d. ${formatDisplayDate(endDate)})`
+          : 'Akun Nonaktif / Diskors')
+      : 'Skorsing Dicabut (Aktif)',
   }
 }
 
@@ -481,14 +521,20 @@ function applyRiwayatFilter(list, { role, module, type, query }) {
   return safeList.filter((item) => {
     if (!isAllRole) {
       const itemRoles = Array.isArray(item.roles) ? item.roles.map(normalizeRoleName) : []
-      const roleMatched = itemRoles.some((r) => r.toLowerCase() === targetRole.toLowerCase())
+      const roleMatched = itemRoles.some(
+        (r) => r.toLowerCase() === targetRole.toLowerCase()
+      )
       if (!roleMatched) return false
     }
 
     if (targetModule) {
       const mod = String(item.module || '').toLowerCase()
       const rawMod = String(item.rawModule || '').toLowerCase()
-      if (mod !== targetModule && !mod.includes(targetModule) && !rawMod.includes(targetModule)) {
+      if (
+        mod !== targetModule &&
+        !mod.includes(targetModule) &&
+        !rawMod.includes(targetModule)
+      ) {
         return false
       }
     }
@@ -574,21 +620,8 @@ const STAT_CARDS = [
 function DetailModal({ entry, loadingDetail, detailError, onClose }) {
   const safeRoles = Array.isArray(entry.roles) ? entry.roles.map(extractRoleLabel) : []
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]">
       <div className="max-h-[92vh] w-full max-w-[880px] overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-200 px-7 py-5">
           <div>
@@ -621,18 +654,14 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
 
           <div className="grid grid-cols-1 gap-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm md:grid-cols-2">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Dilakukan Oleh
-              </p>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Dilakukan Oleh</p>
               <div className="mt-3 flex items-center gap-4">
                 <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#E0ECFB] text-lg font-bold text-[#0B3A68]">
                   {initials(entry.actor)}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-lg font-bold text-slate-900">{entry.actor}</p>
-                  {entry.actorMeta && (
-                    <p className="truncate text-xs text-slate-400">{entry.actorMeta}</p>
-                  )}
+                  {entry.actorMeta && <p className="truncate text-xs text-slate-400">{entry.actorMeta}</p>}
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {safeRoles.map((r, i) => (
                       <RoleChip key={`${r}-${i}`} role={r} />
@@ -642,9 +671,7 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
               </div>
             </div>
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Kategori dan Modul
-              </p>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Kategori dan Modul</p>
               <p className="mt-3 text-lg font-bold text-slate-900">{entry.title}</p>
               <p className="mt-1 text-xs text-slate-500">{entry.subtitle}</p>
               <div className="mt-2">
@@ -657,20 +684,12 @@ function DetailModal({ entry, loadingDetail, detailError, onClose }) {
             <h4 className="text-sm font-bold text-slate-900">Perbandingan Data / Catatan:</h4>
             <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="min-h-[130px] rounded-2xl border border-slate-200 bg-white p-5">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Kondisi Sebelumnya
-                </p>
-                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">
-                  {entry.before}
-                </p>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Kondisi Sebelumnya</p>
+                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{entry.before}</p>
               </div>
               <div className="min-h-[130px] rounded-2xl border border-blue-200 bg-[#EFF6FF] p-5">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#0B3A68]">
-                  Kondisi Sesudah / Catatan
-                </p>
-                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">
-                  {entry.after}
-                </p>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#0B3A68]">Kondisi Sesudah / Catatan</p>
+                <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{entry.after}</p>
               </div>
             </div>
           </div>
@@ -697,14 +716,6 @@ function SkorsingModal({ student, onClose, onSave }) {
   const [reason, setReason] = useState(student?.reason || '')
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
 
   const handleDurationChange = (val) => {
     const parsed = Math.max(1, Number(val) || 1)
@@ -752,12 +763,7 @@ function SkorsingModal({ student, onClose, onSave }) {
   }
 
   return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
       <div className="w-full max-w-[460px] overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-start gap-3">
@@ -783,9 +789,7 @@ function SkorsingModal({ student, onClose, onSave }) {
 
         <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
           <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-4 py-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Mahasiswa Terpilih:
-            </p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mahasiswa Terpilih:</p>
             <p className="mt-0.5 text-xs font-bold text-slate-900">
               {student?.name} ({student?.nim})
             </p>
@@ -879,7 +883,7 @@ function SkorsingModal({ student, onClose, onSave }) {
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#B91C1C] disabled:opacity-60"
             >
               {submitting && <Loader2 size={13} className="animate-spin" />}
-              Simpan Perubahan Skorsing
+              Simpan &amp; Keluarkan dari Draf
             </button>
           </div>
         </form>
@@ -894,35 +898,22 @@ function SkorsingModal({ student, onClose, onSave }) {
 function RiwayatPerubahanContent() {
   const navigate = useNavigate()
   const currentUser = getUser()
-  const profileRef = useRef(null)
-  const mountedRef = useRef(true)
   const [profileOpen, setProfileOpen] = useState(false)
-  const displayName = extractRoleLabel(currentUser?.nama || currentUser?.name) || 'Ningrum'
+  const profileRef = useRef(null)
+  const loadSeqRef = useRef(0)
+
+  const displayName =
+    extractRoleLabel(currentUser?.nama || currentUser?.name) || 'Ningrum'
 
   useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!profileOpen) return
     const onDocClick = (e) => {
       if (profileRef.current && !profileRef.current.contains(e.target)) {
         setProfileOpen(false)
       }
     }
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') setProfileOpen(false)
-    }
     document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [profileOpen])
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [])
 
   const handleLogout = async () => {
     try {
@@ -938,8 +929,11 @@ function RiwayatPerubahanContent() {
   const [loadError, setLoadError] = useState('')
   const [entries, setEntries] = useState([])
   const [summaryData, setSummaryData] = useState(null)
+  const [activeListEndpoint, setActiveListEndpoint] = useState('/admin/riwayat')
 
   const [skorsingUsers, setSkorsingUsers] = useState([])
+  const [loadingSkorsing, setLoadingSkorsing] = useState(true)
+  const [skorsingError, setSkorsingError] = useState('')
   const [skorsingTarget, setSkorsingTarget] = useState(null)
   const [skorsingBusyId, setSkorsingBusyId] = useState(null)
   const [skorsingNotice, setSkorsingNotice] = useState('')
@@ -954,15 +948,19 @@ function RiwayatPerubahanContent() {
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [detailError, setDetailError] = useState('')
 
-  const fetchSuspendedUsers = useCallback(async () => {
+  const loadSuspendedUsers = useCallback(async (seq) => {
+    setLoadingSkorsing(true)
+    setSkorsingError('')
     try {
-      const res = await api.get(USERS_ENDPOINT, {
+      const res = await api.get('/admin/users', {
         params: {
           role: 'Mahasiswa',
           is_active: 0,
           limit: 50,
         },
       })
+      if (seq !== loadSeqRef.current) return
+
       const rawList = Array.isArray(res?.data?.data)
         ? res.data.data
         : Array.isArray(res?.data)
@@ -970,62 +968,68 @@ function RiwayatPerubahanContent() {
           : Array.isArray(res)
             ? res
             : []
-      const mapped = rawList.map(normalizeSuspendedMahasiswa).filter(Boolean)
-      if (mountedRef.current) setSkorsingUsers(mapped)
-    } catch {
-      if (mountedRef.current) setSkorsingUsers([])
-    }
-  }, [])
+      const metaMap = readSkorsingMetaMap()
+      const mapped = rawList
+        .map((u) => normalizeSuspendedMahasiswa(u, metaMap))
+        .filter(Boolean)
 
-  const fetchRiwayatList = useCallback(async (typeFilter = '') => {
-    const params = { limit: 100, per_page: 100 }
-    if (typeFilter === 'Skorsing') {
-      params.jenis = 'skorsing'
-    }
-    const res = await api.get(LIST_ENDPOINT, { params })
-    const parsed = extractRiwayatCollection(res)
-    if (mountedRef.current) {
-      setEntries(parsed.items)
-    }
-  }, [])
-
-  const load = useCallback(
-    async (typeFilter = '') => {
-      setLoading(true)
-      setLoadError('')
-      try {
-        const [listResult, sumResult] = await Promise.allSettled([
-          fetchRiwayatList(typeFilter),
-          api.get(SUMMARY_ENDPOINT),
-          fetchSuspendedUsers(),
-        ])
-
-        if (!mountedRef.current) return
-
-        if (listResult.status === 'rejected') {
-          setEntries([])
-          const err = listResult.reason
-          const status = err?.status ?? err?.response?.status
-          if (status === 401 || status === 403) {
-            setLoadError(errorMessage(err, 'Sesi berakhir atau tidak memiliki akses riwayat'))
-          } else {
-            setLoadError(errorMessage(err, 'Gagal memuat daftar riwayat perubahan'))
-          }
-        }
-
-        if (sumResult.status === 'fulfilled' && sumResult.value) {
-          setSummaryData(sumResult.value?.data ?? sumResult.value)
-        }
-      } finally {
-        if (mountedRef.current) setLoading(false)
+      setSkorsingUsers(mapped)
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return
+      setSkorsingUsers([])
+      setSkorsingError(errorMessage(err, 'Gagal memuat daftar mahasiswa diskors dari server'))
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoadingSkorsing(false)
       }
-    },
-    [fetchRiwayatList, fetchSuspendedUsers]
-  )
+    }
+  }, [])
+
+  const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
+    setLoading(true)
+    setLoadError('')
+    try {
+      const [listRes, sumRes] = await Promise.all([
+        fetchFirstAvailable(LIST_ENDPOINTS, { limit: 100, per_page: 100 }),
+        fetchFirstAvailable(SUMMARY_ENDPOINTS),
+        loadSuspendedUsers(seq),
+      ])
+
+      if (seq !== loadSeqRef.current) return
+
+      if (listRes.ok) {
+        if (listRes.endpoint) setActiveListEndpoint(listRes.endpoint)
+        const parsed = extractRiwayatCollection(listRes.data)
+        setEntries(parsed.items)
+      } else {
+        setEntries([])
+        const status = listRes.error?.status ?? listRes.error?.response?.status
+        if (status === 401 || status === 403) {
+          setLoadError(errorMessage(listRes.error, 'Sesi berakhir atau tidak memiliki akses riwayat'))
+        } else {
+          setLoadError('')
+        }
+      }
+
+      if (sumRes.ok && sumRes.data) {
+        setSummaryData(sumRes.data?.data ?? sumRes.data)
+      } else {
+        setSummaryData(null)
+      }
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
+    }
+  }, [loadSuspendedUsers])
 
   useEffect(() => {
-    load(type)
-  }, [load, type])
+    load()
+    return () => {
+      loadSeqRef.current += 1
+    }
+  }, [load])
 
   const counts = useMemo(() => {
     try {
@@ -1039,7 +1043,6 @@ function RiwayatPerubahanContent() {
           0,
         Dikembalikan:
           summaryData.dikembalikan ?? summaryData.Dikembalikan ?? computed.Dikembalikan ?? 0,
-        Skorsing: summaryData.skorsing ?? summaryData.Skorsing ?? computed.Skorsing ?? 0,
         'Perubahan Data & Berkas':
           summaryData.perubahan_data ??
           summaryData['Perubahan Data & Berkas'] ??
@@ -1055,7 +1058,6 @@ function RiwayatPerubahanContent() {
       return {
         'Pengajuan Revisi': 0,
         Dikembalikan: 0,
-        Skorsing: 0,
         'Perubahan Data & Berkas': 0,
         'Pengesahan Berita Acara': 0,
       }
@@ -1069,12 +1071,6 @@ function RiwayatPerubahanContent() {
       .filter(Boolean)
     return [...new Set([...base, ...dynamic])]
   }, [entries])
-
-  const typeOptions = useMemo(() => {
-    const base = Array.isArray(CHANGE_TYPES) ? CHANGE_TYPES.map(extractRoleLabel) : []
-    if (!base.includes('Skorsing')) base.push('Skorsing')
-    return [...new Set(base)]
-  }, [])
 
   const filtered = useMemo(() => {
     return applyRiwayatFilter(entries, {
@@ -1102,20 +1098,17 @@ function RiwayatPerubahanContent() {
     setDetailError('')
     if (!entry?.id) return
 
-    const targetId = entry.id
     setLoadingDetail(true)
     try {
-      const res = await api.get(`${LIST_ENDPOINT}/${targetId}`)
+      const res = await api.get(`${activeListEndpoint}/${entry.id}`)
       const normalized = normalizeRiwayatRow(res?.data ?? res)
-      if (normalized && mountedRef.current) {
-        setSelected((prev) => (prev && prev.id === targetId ? { ...prev, ...normalized } : prev))
+      if (normalized) {
+        setSelected((prev) => (prev ? { ...prev, ...normalized } : prev))
       }
     } catch (err) {
-      if (mountedRef.current) {
-        setDetailError(errorMessage(err, 'Gagal memuat detail lengkap riwayat'))
-      }
+      setDetailError(errorMessage(err, 'Gagal memuat detail lengkap riwayat'))
     } finally {
-      if (mountedRef.current) setLoadingDetail(false)
+      setLoadingDetail(false)
     }
   }
 
@@ -1128,37 +1121,41 @@ function RiwayatPerubahanContent() {
     reason,
   }) => {
     setSkorsingNotice('')
+    const formattedEnd = endDate ? formatDisplayDate(endDate) : '-'
+    const statusLabel = `Diskors ${durationValue} ${durationUnit} (s.d. ${formattedEnd})`
 
-    await api.patch(`${USERS_ENDPOINT}/${student.id}/status`, {
-      is_active: false,
-      durasi_skorsing: durationValue,
-      satuan_skorsing: durationUnit,
-      skorsing_mulai: startDate,
-      skorsing_berakhir: endDate || null,
-      alasan_skorsing: reason,
+    if (!student.active) {
+      await api.patch(`/admin/users/${student.id}/status`, { is_active: false })
+    }
+
+    writeSkorsingMeta(student.id, {
+      durationValue,
+      durationUnit,
+      startDate,
+      endDate,
+      reason,
+      active: true,
+      statusLabel,
     })
 
-    await Promise.allSettled([fetchSuspendedUsers(), fetchRiwayatList(type)])
-    if (mountedRef.current) {
-      setSkorsingNotice(`Status dan durasi skorsing ${student.name} berhasil diperbarui di server.`)
-    }
+    await load()
+    setSkorsingNotice(`Durasi skorsing ${student.name} berhasil diperbarui.`)
   }
 
   const handleCabutSkorsing = async (student) => {
     setSkorsingNotice('')
     setSkorsingBusyId(student.id)
     try {
-      await api.patch(`${USERS_ENDPOINT}/${student.id}/status`, { is_active: true })
-      await Promise.allSettled([fetchSuspendedUsers(), fetchRiwayatList(type)])
-      if (mountedRef.current) {
-        setSkorsingNotice(`Akun ${student.name} berhasil diaktifkan kembali dan tercatat di riwayat.`)
-      }
+      await api.patch(`/admin/users/${student.id}/status`, { is_active: true })
+      writeSkorsingMeta(student.id, null)
+      await load()
+      setSkorsingNotice(
+        `Akun ${student.name} berhasil diaktifkan kembali dan tercatat di riwayat.`
+      )
     } catch (err) {
-      if (mountedRef.current) {
-        setSkorsingNotice(errorMessage(err, 'Gagal mencabut status skorsing mahasiswa'))
-      }
+      setSkorsingNotice(errorMessage(err, 'Gagal mencabut status skorsing mahasiswa'))
     } finally {
-      if (mountedRef.current) setSkorsingBusyId(null)
+      setSkorsingBusyId(null)
     }
   }
 
@@ -1173,19 +1170,19 @@ function RiwayatPerubahanContent() {
         <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between border-b border-[#E2E8F0] bg-white px-4 pl-14 lg:px-8 lg:pl-8">
           <div>
             <h1 className="text-[20px] font-bold text-[#0F172A]">Riwayat Perubahan</h1>
-            <p className="text-[10.5px] text-[#64748B]">
-              Sistem Informasi Yudisium Terpadu DTEDI SV UGM
-            </p>
+            <p className="text-[10.5px] text-[#64748B]">Sistem Informasi Yudisium Terpadu DTEDI SV UGM</p>
           </div>
 
-          <div className="relative shrink-0" ref={profileRef}>
+          <div ref={profileRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setProfileOpen((open) => !open)}
               className="flex items-center gap-2.5 rounded-full p-1 transition hover:bg-gray-50 sm:rounded-xl sm:px-2 sm:py-1.5"
             >
               <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
-              <p className="hidden text-[14px] font-bold text-gray-900 md:block">{displayName}</p>
+              <p className="hidden text-[14px] font-bold text-gray-900 md:block">
+                {displayName}
+              </p>
               <ChevronDown
                 size={18}
                 className={`hidden text-gray-500 transition md:block ${
@@ -1208,12 +1205,10 @@ function RiwayatPerubahanContent() {
 
         <main className="space-y-5 p-4 sm:p-6">
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">
-              Riwayat Perubahan dan Aktivitas Sistem
-            </h2>
+            <h2 className="text-xl font-bold text-slate-900">Riwayat Perubahan dan Aktivitas Sistem</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
-              Pantau seluruh pengajuan revisi, pengembalian dokumen, perubahan data, dan pengesahan
-              yang dilakukan oleh Mahasiswa, Staf Administrasi, Kaprodi, Manit, maupun Kadep.
+              Pantau seluruh pengajuan revisi, pengembalian dokumen, perubahan data, dan pengesahan yang dilakukan oleh
+              Mahasiswa, Staf Administrasi, Kaprodi, Manit, maupun Kadep.
             </p>
           </div>
 
@@ -1236,9 +1231,7 @@ function RiwayatPerubahanContent() {
                 >
                   <div className="flex items-start justify-between">
                     <p className="text-xs font-bold text-slate-800">{c.type}</p>
-                    <span
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg border ${c.iconBox}`}
-                    >
+                    <span className={`flex h-8 w-8 items-center justify-center rounded-lg border ${c.iconBox}`}>
                       <Icon size={16} />
                     </span>
                   </div>
@@ -1253,17 +1246,22 @@ function RiwayatPerubahanContent() {
 
           {/* MANAJEMEN AKSES • DAFTAR PENGGUNA (TAB MAHASISWA) */}
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900">
-              Manajemen Akses • Daftar Pengguna (Tab Mahasiswa)
-            </h3>
+            <h3 className="text-sm font-bold text-slate-900">Manajemen Akses • Daftar Pengguna (Tab Mahasiswa)</h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Super Admin dapat mengubah durasi atau mencabut status skorsing lebih awal jika terdapat
-              ralat keputusan departemen.
+              Super Admin dapat mengubah durasi atau mencabut status skorsing lebih awal jika terdapat ralat keputusan
+              departemen.
             </p>
 
             {skorsingNotice && (
               <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
                 {skorsingNotice}
+              </div>
+            )}
+
+            {skorsingError && (
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{skorsingError}</span>
               </div>
             )}
 
@@ -1278,56 +1276,62 @@ function RiwayatPerubahanContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {!loading && skorsingUsers.length === 0 && (
+                  {loadingSkorsing && (
                     <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
-                        Tidak ada mahasiswa dalam status skorsing aktif.
+                      <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
+                        <Loader2 size={16} className="mx-auto animate-spin" />
                       </td>
                     </tr>
                   )}
-                  {skorsingUsers.map((u) => (
-                    <tr key={u.id} className="align-middle hover:bg-slate-50/60">
-                      <td className="px-4 py-4">
-                        <p className="font-bold text-slate-900">{u.name}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-400">{u.nim}</p>
-                      </td>
-                      <td className="px-4 py-4 font-medium text-slate-600">{u.prodi}</td>
-                      <td className="px-4 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
-                            u.active
-                              ? 'border-rose-200 bg-rose-50 text-rose-600'
-                              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          <span className="text-[12px] leading-none">•</span>
-                          {u.statusLabel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSkorsingTarget(u)}
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 shadow-2xs hover:bg-slate-50"
-                          >
-                            Ubah Durasi
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!u.active || skorsingBusyId === u.id}
-                            onClick={() => handleCabutSkorsing(u)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            {skorsingBusyId === u.id && (
-                              <Loader2 size={12} className="animate-spin" />
-                            )}
-                            Cabut Skorsing
-                          </button>
-                        </div>
+                  {!loadingSkorsing && skorsingUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
+                        Belum ada mahasiswa yang sedang diskors.
                       </td>
                     </tr>
-                  ))}
+                  )}
+                  {!loadingSkorsing &&
+                    skorsingUsers.map((u) => (
+                      <tr key={u.id} className="align-middle hover:bg-slate-50/60">
+                        <td className="px-4 py-4">
+                          <p className="font-bold text-slate-900">{u.name}</p>
+                          <p className="mt-0.5 text-[11px] text-slate-400">{u.nim}</p>
+                        </td>
+                        <td className="px-4 py-4 font-medium text-slate-600">{u.prodi}</td>
+                        <td className="px-4 py-4">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                              u.active
+                                ? 'border-rose-200 bg-rose-50 text-rose-600'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            <span className="text-[12px] leading-none">•</span>
+                            {u.statusLabel}
+                          </span>
+                        </td>
+                        <td className="px-4 py-4 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSkorsingTarget(u)}
+                              className="shadow-2xs rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              Ubah Durasi
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!u.active || skorsingBusyId === u.id}
+                              onClick={() => handleCabutSkorsing(u)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {skorsingBusyId === u.id && <Loader2 size={12} className="animate-spin" />}
+                              Cabut Skorsing
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -1379,10 +1383,7 @@ function RiwayatPerubahanContent() {
             {/* PENCARIAN & FILTER */}
             <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_220px_240px]">
               <div className="relative">
-                <Search
-                  size={15}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={query}
@@ -1425,11 +1426,14 @@ function RiwayatPerubahanContent() {
                   className={selectCls}
                 >
                   <option value="">Semua Jenis Perubahan</option>
-                  {typeOptions.map((typeLabel) => (
-                    <option key={typeLabel} value={typeLabel}>
-                      {typeLabel}
-                    </option>
-                  ))}
+                  {CHANGE_TYPES.map((t) => {
+                    const typeLabel = extractRoleLabel(t)
+                    return (
+                      <option key={typeLabel} value={typeLabel}>
+                        {typeLabel}
+                      </option>
+                    )
+                  })}
                 </select>
                 <ChevronDown
                   size={14}
@@ -1445,7 +1449,7 @@ function RiwayatPerubahanContent() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => load(type)}
+                  onClick={load}
                   className="rounded-lg border border-rose-200 bg-white px-3 py-1 font-bold"
                 >
                   Coba lagi
@@ -1486,14 +1490,10 @@ function RiwayatPerubahanContent() {
                     const safeRoles = Array.isArray(e.roles) ? e.roles.map(extractRoleLabel) : []
                     return (
                       <tr key={e.id ?? idx} className="align-middle hover:bg-slate-50/60">
-                        <td className="whitespace-nowrap px-5 py-5 text-slate-600">
-                          {formatWaktu(e.time)}
-                        </td>
+                        <td className="whitespace-nowrap px-5 py-5 text-slate-600">{formatWaktu(e.time)}</td>
                         <td className="px-4 py-5">
                           <p className="font-bold text-slate-900">{e.actor}</p>
-                          {e.actorMeta && (
-                            <p className="mt-0.5 text-[10px] text-slate-400">{e.actorMeta}</p>
-                          )}
+                          {e.actorMeta && <p className="mt-0.5 text-[10px] text-slate-400">{e.actorMeta}</p>}
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {safeRoles.map((r, rIdx) => (
                               <RoleChip key={`${r}-${rIdx}`} role={r} />
@@ -1506,9 +1506,7 @@ function RiwayatPerubahanContent() {
                             <TypeChip type={e.type} label={e.statusLabel} />
                           </div>
                         </td>
-                        <td className="max-w-[320px] px-4 py-5 leading-relaxed text-slate-600">
-                          {e.detail}
-                        </td>
+                        <td className="max-w-[320px] px-4 py-5 leading-relaxed text-slate-600">{e.detail}</td>
                         <td className="px-4 py-5 text-center">
                           <button
                             type="button"
@@ -1563,7 +1561,10 @@ function RiwayatPerubahanContent() {
           entry={selected}
           loadingDetail={loadingDetail}
           detailError={detailError}
-          onClose={() => setSelected(null)}
+          onClose={() => {
+            setSelected(null)
+            setDetailError('')
+          }}
         />
       )}
       {skorsingTarget && (

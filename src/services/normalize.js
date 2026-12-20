@@ -1,14 +1,13 @@
 /* =========================================================
-   Normalizer — backend belum menyediakan contoh response,
-   jadi semua pembacaan dibuat toleran terhadap variasi nama field.
+   Normalizer
 ========================================================= */
 
 export function abbreviate(name = '') {
-  return String(name)
+  return String(name || '')
     .replace(/\(.*?\)/g, '')
     .split(/\s+/)
     .filter((w) => w && !['dan', '&', 'of'].includes(w.toLowerCase()))
-    .map((w) => String(w[0] || '').toUpperCase())
+    .map((w) => w[0].toUpperCase())
     .join('')
 }
 
@@ -16,132 +15,183 @@ export function normalizeProdi(p = {}) {
   if (!p || typeof p !== 'object') {
     return { id: null, nama: '', kode: '' }
   }
-
-  // Kolom DB program_studi adalah `nama_prodi`; BE juga mengirim `nama` & `kode` turunan
   const nama = p.nama ?? p.nama_prodi ?? p.nama_program_studi ?? p.name ?? ''
-  const id = p.id ?? p.program_studi_id ?? p.prodi_id ?? null
-
   return {
-    id,
+    id: p.id ?? p.program_studi_id ?? null,
     nama,
     kode: p.kode ?? p.kode_prodi ?? p.singkatan ?? abbreviate(nama),
   }
 }
 
-export function normalizePengajuan(p = {}) {
-  if (!p || typeof p !== 'object') {
-    return {
-      raw: {},
-      id: null,
-      nama: '-',
-      nim: '-',
-      email: '',
-      prodiId: null,
-      prodiKode: '-',
-      prodiNama: '-',
-      status: '',
-      eventId: null,
-      eventName: '',
-      submittedAt: null,
-      beritaAcaraId: null,
-      beritaAcaraStatus: null,
-      dataBeritaAcara: null,
-      catatanKoreksi: '',
-      catatanInternal: '',
-      catatanPengembalian: '',
-    }
+export function normalizeBaStatus(status) {
+  const raw = String(status ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+
+  if (!raw) return 'draft'
+  if (raw === 'completed' || /selesai|final_ba/.test(raw)) {
+    return 'completed'
   }
+  if (raw === 'approved_kadep' || /disahkan.*kadep|disetujui.*kadep/.test(raw)) {
+    return 'approved_kadep'
+  }
+  if (raw === 'approved_manit' || /disetujui.*manit|menunggu_kadep/.test(raw)) {
+    return 'approved_manit'
+  }
+  if (raw === 'approved_kaprodi' || /disetujui.*kaprodi|menunggu_manit/.test(raw)) {
+    return 'approved_kaprodi'
+  }
+  if (
+    ['rejected', 'revisi', 'revision_requested', 'returned', 'dikembalikan', 'ditolak'].includes(raw) ||
+    /revis|reject|tolak|kembali/.test(raw)
+  ) {
+    return 'revision_requested'
+  }
+  if (['diajukan', 'submitted', 'menunggu_kaprodi', 'pending_kaprodi'].includes(raw)) {
+    return 'submitted'
+  }
+  return raw
+}
 
-  const user = p.user || p.mahasiswa || {}
-  const prodi = normalizeProdi(
-    p.program_studi || p.programStudi || user.program_studi || user.programStudi || {}
+export const BA_STATUS_META = {
+  draft: { label: 'DRAFT', tone: 'neutral' },
+  submitted: { label: 'DIAJUKAN KE KAPRODI', tone: 'warning' },
+  approved_kaprodi: { label: 'DISETUJUI KAPRODI · MENUNGGU MANIT', tone: 'info' },
+  approved_manit: { label: 'DISETUJUI MANIT · MENUNGGU KADEP', tone: 'info' },
+  approved_kadep: { label: 'DISETUJUI KADEP', tone: 'success' },
+  completed: { label: 'SELESAI (DISAHKAN KADEP)', tone: 'success' },
+  revision_requested: { label: 'PERLU REVISI', tone: 'danger' },
+}
+
+export function baStatusMeta(status) {
+  const key = normalizeBaStatus(status)
+  return (
+    BA_STATUS_META[key] || {
+      label: String(status || '-').replace(/_/g, ' ').toUpperCase(),
+      tone: 'neutral',
+    }
   )
-  const prodiNama = prodi.nama || (typeof p.prodi === 'string' ? p.prodi : '') || '-'
+}
 
-  // BE mengirim relasi many-to-many (array). Setelah reject mahasiswa dilepas dari BA,
-  // jadi yang menempel hanya BA aktif/terakhir.
-  const baRaw = p.berita_acara || p.beritaAcara || null
+export function isBaRevision(status) {
+  return normalizeBaStatus(status) === 'revision_requested'
+}
+
+export function baApprovalStage(status) {
+  const key = normalizeBaStatus(status)
+  if (key === 'submitted') return 'kaprodi'
+  if (key === 'approved_kaprodi') return 'manit'
+  if (key === 'approved_manit') return 'kadep'
+  if (key === 'approved_kadep' || key === 'completed') return 'done'
+  return 'draft'
+}
+
+export function normalizePengajuan(p = {}) {
+  const src = p && typeof p === 'object' ? p : {}
+  const user = src.user || src.mahasiswa || src.student || {}
+  const prodi = normalizeProdi(
+    src.program_studi || src.programStudi || user.program_studi || {}
+  )
+  const prodiNama = prodi.nama || (typeof src.prodi === 'string' ? src.prodi : '') || '-'
+
+  const baRaw = src.berita_acara || src.beritaAcara || null
   const ba = Array.isArray(baRaw) ? baRaw[baRaw.length - 1] ?? null : baRaw
 
-  const dataBeritaAcara = p.data_berita_acara ?? p.dataBeritaAcara ?? null
+  const rawBaStatus =
+    src.berita_acara_status ??
+    src.beritaAcaraStatus ??
+    ba?.status ??
+    ba?.approval_status ??
+    null
+
+  const beritaAcaraId =
+    src.berita_acara_id ?? src.beritaAcaraId ?? ba?.id ?? ba?.berita_acara_id ?? null
+
+  const catatanKoreksi =
+    src.catatan_koreksi_mahasiswa ??
+    src.catatan_revisi_mahasiswa ??
+    ba?.catatan_revisi ??
+    ba?.catatan ??
+    ''
 
   return {
-    raw: p,
-    id: p.id ?? p.pengajuan_id ?? null,
-    nama: p.nama ?? p.nama_mahasiswa ?? user.nama ?? '-',
-    nim: p.nomor_induk ?? p.nim ?? user.nomor_induk ?? user.nim ?? '-',
-    email: p.email ?? user.email ?? '',
-    prodiId: p.program_studi_id ?? user.program_studi_id ?? prodi.id ?? null,
+    raw: src,
+    id: src.id ?? src.pengajuan_id,
+    nama: src.nama ?? src.nama_mahasiswa ?? user.nama ?? user.name ?? '-',
+    nim: src.nomor_induk ?? src.nim ?? user.nomor_induk ?? user.nim ?? '-',
+    email: src.email ?? user.email ?? '',
+    prodiId: src.program_studi_id ?? prodi.id ?? user.program_studi_id ?? null,
     prodiKode: prodi.kode || abbreviate(prodiNama) || '-',
     prodiNama,
-    status: p.status ?? '',
-    eventId: p.yudisium_event_id ?? p.event_id ?? p.yudisium_event?.id ?? null,
-    eventName: p.yudisium_event?.nama_event ?? p.event?.nama_event ?? '',
-    submittedAt: p.submitted_at ?? p.tanggal_pengajuan ?? p.created_at ?? null,
-    beritaAcaraId: p.berita_acara_id ?? ba?.id ?? dataBeritaAcara?.berita_acara_id ?? null,
-    beritaAcaraStatus: ba?.status ?? p.berita_acara_status ?? null,
-    dataBeritaAcara,
-    catatanKoreksi: p.catatan_koreksi_mahasiswa ?? '',
-    catatanInternal: p.catatan_revisi_internal ?? '',
-    catatanPengembalian: p.catatan_pengembalian ?? '',
+    status: src.status ?? '',
+    eventId:
+      src.yudisium_event_id ??
+      src.event_id ??
+      src.yudisium_event?.id ??
+      src.event?.id ??
+      null,
+    eventName: src.yudisium_event?.nama_event ?? src.event?.nama_event ?? '',
+    submittedAt: src.submitted_at ?? src.tanggal_pengajuan ?? src.created_at ?? null,
+    beritaAcaraId,
+    beritaAcaraStatus: rawBaStatus ? normalizeBaStatus(rawBaStatus) : null,
+    beritaAcaraRawStatus: rawBaStatus,
+    beritaAcaraNomorSurat:
+      ba?.nomor_surat ?? ba?.nomor_dokumen ?? src.nomor_surat ?? src.nomor_dokumen ?? '',
+    beritaAcaraTanggalSurat:
+      ba?.tanggal_surat ?? ba?.tanggal_dokumen ?? src.tanggal_surat ?? src.tanggal_dokumen ?? '',
+    beritaAcaraPeriode:
+      ba?.periode ?? ba?.nama_event ?? src.periode_berita_acara ?? '',
+    beritaAcaraEventId:
+      ba?.yudisium_event_id ??
+      ba?.event_id ??
+      src.yudisium_event_id ??
+      src.event_id ??
+      null,
+    catatanKoreksi,
+    catatanRevisi: catatanKoreksi,
+    catatanInternal: src.catatan_revisi_internal ?? '',
   }
 }
 
 export function normalizeUser(u = {}) {
-  if (!u || typeof u !== 'object') {
-    return {
-      raw: {},
-      id: null,
-      nama: '-',
-      email: '',
-      nim: '',
-      is_active: true,
-      roleId: null,
-      roleName: '',
-      roles: [],
-      roleIds: [],
-      prodiId: null,
-      prodiKode: '',
-      prodiNama: '',
-    }
-  }
-
-  const role = u.role
+  const src = u && typeof u === 'object' ? u : {}
+  const role = src.role
   const roleName =
     typeof role === 'string'
       ? role
-      : role?.name ?? role?.nama ?? role?.nama_role ?? u.role_name ?? ''
-  const prodi = normalizeProdi(u.program_studi || u.programStudi || {})
+      : role?.name ?? role?.nama ?? role?.nama_role ?? src.role_name ?? ''
+  const prodi = normalizeProdi(src.program_studi || src.programStudi || {})
 
-  const rawRoles = Array.isArray(u.roles)
-    ? u.roles
-    : Array.isArray(u.user_roles)
-    ? u.user_roles
+  const rawRoles = Array.isArray(src.roles)
+    ? src.roles
+    : Array.isArray(src.user_roles)
+    ? src.user_roles
     : role
     ? [role]
     : roleName
     ? [roleName]
     : []
 
-  const roleIds = Array.isArray(u.role_ids)
-    ? u.role_ids.map(String)
+  const roleIds = Array.isArray(src.role_ids)
+    ? src.role_ids.map(String)
     : rawRoles
         .map((r) => (r && typeof r === 'object' ? r.id ?? r.role_id : null))
         .filter((id) => id !== null && id !== undefined)
         .map(String)
 
   return {
-    raw: u,
-    id: u.id ?? null,
-    nama: u.nama ?? u.name ?? '-',
-    email: u.email ?? '',
-    nim: u.nomor_induk ?? '',
-    is_active: u.is_active === undefined ? true : Boolean(u.is_active),
-    roleId: u.role_id ?? role?.id ?? roleIds[0] ?? null,
+    raw: src,
+    id: src.id,
+    nama: src.nama ?? src.name ?? '-',
+    email: src.email ?? '',
+    nim: src.nomor_induk ?? src.nim ?? '',
+    is_active: src.is_active === undefined ? true : Boolean(src.is_active),
+    roleId: src.role_id ?? role?.id ?? roleIds[0] ?? null,
     roleName,
     roles: rawRoles,
     roleIds,
-    prodiId: u.program_studi_id ?? prodi.id ?? null,
+    prodiId: src.program_studi_id ?? prodi.id ?? null,
     prodiKode: prodi.kode || '',
     prodiNama: prodi.nama || '',
   }
@@ -149,7 +199,7 @@ export function normalizeUser(u = {}) {
 
 /* ---------------- Role ---------------- */
 export function roleKey(name = '') {
-  const r = String(name).toLowerCase().replace(/[_-]/g, ' ').trim()
+  const r = String(name || '').toLowerCase().replace(/[_-]/g, ' ').trim()
   if (r.includes('super')) return 'super_admin'
   if (r.includes('staf') || r.includes('staff')) return 'staf_akademik'
   if (r.includes('kaprodi') || r.includes('program studi') || r.includes('prodi')) return 'kaprodi'
@@ -170,26 +220,29 @@ export const ROLE_LABEL = {
 
 /* ---------------- Status pengajuan ---------------- */
 export const STATUS_META = {
+  draft: { label: 'DRAFT', tone: 'neutral' },
   submitted: { label: 'SUBMITTED', tone: 'neutral' },
   checking_akademik: { label: 'DIPERIKSA', tone: 'info' },
   student_revision_requested: { label: 'PERBAIKAN MASUK', tone: 'warning' },
   waiting_student_confirmation: { label: 'MENUNGGU KONFIRMASI', tone: 'warning' },
   confirmed_by_student: { label: 'DIKONFIRMASI', tone: 'success' },
   final_checked_akademik: { label: 'TERVERIFIKASI', tone: 'success' },
-  skorsing: { label: 'SKORSING', tone: 'danger' },
+  approved: { label: 'DISETUJUI', tone: 'success' },
+  completed: { label: 'SELESAI', tone: 'success' },
+  rejected: { label: 'DITOLAK', tone: 'danger' },
+  returned: { label: 'DIKEMBALIKAN', tone: 'warning' },
 }
 
 export function statusMeta(status) {
-  const normalized = String(status || '').trim().toLowerCase()
+  const key = String(status || '').trim().toLowerCase()
   return (
-    STATUS_META[normalized] || {
+    STATUS_META[key] || {
       label: String(status || '-').replace(/_/g, ' ').toUpperCase(),
       tone: 'neutral',
     }
   )
 }
 
-// Antrean aktif = belum final-checked akademik & bukan skorsing
 export const ACTIVE_STATUSES = [
   'submitted',
   'checking_akademik',
@@ -197,8 +250,6 @@ export const ACTIVE_STATUSES = [
   'waiting_student_confirmation',
   'confirmed_by_student',
 ]
-
-export const isSkorsingStatus = (s) => String(s || '').trim().toLowerCase() === 'skorsing'
 
 export const isActiveStatus = (s) => ACTIVE_STATUSES.includes(String(s || '').trim().toLowerCase())
 
@@ -215,7 +266,6 @@ export function formatDate(value, withTime = false) {
   })
 }
 
-// ISO -> value untuk <input type="datetime-local">
 export function toLocalInput(value) {
   if (!value) return ''
   const d = new Date(value)

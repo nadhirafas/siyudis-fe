@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Home,
@@ -35,11 +35,12 @@ import {
   Languages,
   FileCheck2,
   ScrollText,
+  RotateCw,
 } from 'lucide-react'
 
-import { clearUser, logout } from '../../services/auth'
+import { clearSession, logout } from '../../services/auth'
 import { errorMessage } from '../../services/api'
-import { formatDate } from '../../services/normalize'
+import { formatDate, normalizeBaStatus, baStatusMeta } from '../../services/normalize'
 import {
   exportBeritaAcara,
   getRekap,
@@ -57,6 +58,12 @@ import {
 import useCurrentUser from '../../hooks/useCurrentUser'
 import useMyPengajuan from '../../hooks/useMyPengajuan'
 import ugmLogo from '../../assets/ugm-logo.png'
+
+function pickLatestBa(raw) {
+  if (!raw) return null
+  if (Array.isArray(raw)) return raw[raw.length - 1] ?? null
+  return typeof raw === 'object' ? raw : null
+}
 
 function Sidebar({ isOpen, onClose }) {
   const navigate = useNavigate()
@@ -104,8 +111,11 @@ function Sidebar({ isOpen, onClose }) {
         <nav className="mt-8 space-y-2 px-4">
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/dashboard') }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              onClose()
+              navigate('/dashboard')
+            }}
+            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <Home size={20} strokeWidth={2} />
             <span className="text-sm">Dashboard</span>
@@ -113,8 +123,11 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/pengajuan-yudisium') }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              onClose()
+              navigate('/pengajuan-yudisium')
+            }}
+            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <FileText size={20} strokeWidth={2} />
             <span className="text-sm">Pengajuan Yudisium</span>
@@ -122,7 +135,8 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl bg-[#2D628F] px-4 text-left shadow-sm text-white"
+            onClick={onClose}
+            className="flex h-[43px] w-full items-center gap-4 rounded-xl bg-[#2D628F] px-4 text-left shadow-sm text-white cursor-pointer"
           >
             <ShieldCheck size={20} strokeWidth={2} className="text-[#FFD32A]" />
             <span className="text-sm font-semibold">Berita Acara</span>
@@ -130,8 +144,11 @@ function Sidebar({ isOpen, onClose }) {
 
           <button
             type="button"
-            onClick={() => { onClose(); navigate('/panduan') }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              onClose()
+              navigate('/panduan')
+            }}
+            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <BookOpen size={18} strokeWidth={1.8} />
             <span className="text-sm">Panduan &amp; Dokumen</span>
@@ -173,7 +190,7 @@ function Header({ onOpenSidebar }) {
     try {
       await logout()
     } catch {
-      clearUser()
+      clearSession()
     }
     setProfileOpen(false)
     navigate('/')
@@ -192,7 +209,7 @@ function Header({ onOpenSidebar }) {
         <button
           type="button"
           onClick={onOpenSidebar}
-          className="rounded-xl p-2 text-[#172f55] hover:bg-gray-100 transition lg:hidden"
+          className="rounded-xl p-2 text-[#172f55] hover:bg-gray-100 transition lg:hidden cursor-pointer"
           aria-label="Buka Menu"
         >
           <Menu size={24} />
@@ -209,7 +226,7 @@ function Header({ onOpenSidebar }) {
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
-          className="flex items-center gap-2.5 rounded-full py-1 px-1.5 hover:bg-gray-50 transition"
+          className="flex items-center gap-2.5 rounded-full py-1 px-1.5 hover:bg-gray-50 transition cursor-pointer"
         >
           {savedPhoto ? (
             <img src={savedPhoto} alt="" className="h-9 w-9 lg:h-10 lg:w-10 rounded-full object-cover" />
@@ -255,7 +272,7 @@ function Header({ onOpenSidebar }) {
                   setProfileOpen(false)
                   navigate('/profile')
                 }}
-                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-gray-50 transition"
+                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-gray-50 transition cursor-pointer"
               >
                 <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl bg-[#eef4ff] text-[#163b6c]">
                   <UserRound size={18} />
@@ -271,7 +288,7 @@ function Header({ onOpenSidebar }) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-red-50/60 transition"
+                className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left hover:bg-red-50/60 transition cursor-pointer"
               >
                 <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl bg-[#fde8e7] text-[#d9362b]">
                   <LogOut size={18} />
@@ -398,6 +415,7 @@ function DocumentViewer({
   error = '',
   docNumber = '',
   footerNote = 'Format Dokumen Resmi Rapat Yudisium DTEDI SV UGM • Sesuai Standar Akademik Keputusan Departemen',
+  onRetry,
 }) {
   const [zoom, setZoom] = useState(100)
   const docContainerRef = useRef(null)
@@ -406,20 +424,29 @@ function DocumentViewer({
   const handleZoomOut = () => setZoom((prev) => Math.max(prev - 10, 70))
 
   const handlePrintDoc = () => {
-    const printWindow = window.open('', '_blank')
-    if (!printWindow || !html) return
-    printWindow.document.write(html)
-    printWindow.document.close()
-    printWindow.focus()
-    printWindow.print()
+    if (!html) return
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const printWindow = window.open(url, '_blank')
+    if (printWindow) {
+      printWindow.onload = () => {
+        printWindow.focus()
+        printWindow.print()
+      }
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
 
-  const handleFullscreenDoc = () => {
+  const handleFullscreenDoc = async () => {
     if (!docContainerRef.current) return
-    if (document.fullscreenElement) {
-      document.exitFullscreen()
-    } else {
-      docContainerRef.current.requestFullscreen()
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+      } else {
+        await docContainerRef.current.requestFullscreen()
+      }
+    } catch {
+      // Abaikan jika browser membatasi fullscreen
     }
   }
 
@@ -438,7 +465,7 @@ function DocumentViewer({
           <button
             type="button"
             onClick={handleZoomOut}
-            className="p-1 hover:bg-slate-100 rounded transition text-slate-600"
+            className="p-1 hover:bg-slate-100 rounded transition text-slate-600 cursor-pointer"
             title="Zoom Out"
           >
             <ZoomOut size={15} />
@@ -447,7 +474,7 @@ function DocumentViewer({
           <button
             type="button"
             onClick={handleZoomIn}
-            className="p-1 hover:bg-slate-100 rounded transition text-slate-600"
+            className="p-1 hover:bg-slate-100 rounded transition text-slate-600 cursor-pointer"
             title="Zoom In"
           >
             <ZoomIn size={15} />
@@ -456,7 +483,8 @@ function DocumentViewer({
           <button
             type="button"
             onClick={handlePrintDoc}
-            className="p-1 hover:bg-slate-100 rounded transition text-slate-600"
+            disabled={!html}
+            className="p-1 hover:bg-slate-100 rounded transition text-slate-600 cursor-pointer disabled:opacity-40"
             title="Cetak Dokumen Ini"
           >
             <Printer size={15} />
@@ -464,7 +492,7 @@ function DocumentViewer({
           <button
             type="button"
             onClick={handleFullscreenDoc}
-            className="p-1 hover:bg-slate-100 rounded transition text-slate-600"
+            className="p-1 hover:bg-slate-100 rounded transition text-slate-600 cursor-pointer"
             title="Layar Penuh Dokumen"
           >
             <Maximize2 size={15} />
@@ -482,8 +510,17 @@ function DocumentViewer({
               <Loader2 size={18} className="animate-spin" /> Memuat dokumen...
             </div>
           ) : error ? (
-            <div className="flex h-full w-full items-center justify-center p-6 text-center text-sm font-medium text-red-600">
-              {error}
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center text-sm font-medium text-red-600">
+              <span>{error}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition cursor-pointer"
+                >
+                  <RotateCw size={13} /> Muat Ulang Dokumen
+                </button>
+              )}
             </div>
           ) : (
             <iframe
@@ -570,6 +607,99 @@ function HardcopyReminderCard() {
   )
 }
 
+function SuspensionBannerCard({
+  heading,
+  descriptionLines = [],
+  leftBadge,
+  leftIcon: LeftIcon,
+  leftTitle,
+  leftDesc,
+  leftActionLabel,
+  onLeftAction,
+  rightBadge,
+  rightIcon: RightIcon,
+  rightTitle,
+  rightDesc,
+  rightFootnote,
+}) {
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
+        <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Berita Acara</h2>
+        <p className="mt-2 text-xs sm:text-sm text-gray-500">
+          Pusat peninjauan draft, konfirmasi data kelulusan, dan pengunduhan dokumen resmi Berita Acara
+        </p>
+      </div>
+
+      <div className="rounded-2xl bg-white p-6 sm:p-10 shadow-sm text-center space-y-6">
+        <div className="relative mx-auto h-20 w-20 flex items-center justify-center rounded-2xl bg-[#eef4ff] text-[#1e3a8a]">
+          <FileSpreadsheet size={36} />
+          <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#855b14] border-2 border-white" />
+          <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-md border border-slate-200 text-slate-600">
+            <Hourglass size={14} />
+          </div>
+        </div>
+
+        <div className="max-w-xl mx-auto space-y-1.5">
+          <h3 className="text-xl font-bold text-gray-950">{heading}</h3>
+          <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
+            {descriptionLines.map((line, i) => (
+              <span key={i}>
+                {line}
+                {i < descriptionLines.length - 1 && <br />}
+              </span>
+            ))}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto pt-2 text-left">
+          <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                  <span className="h-2 w-2 rounded-full bg-[#855b14]" />
+                  <span>{leftBadge}</span>
+                </div>
+                <LeftIcon size={19} className="text-slate-400" />
+              </div>
+              <h4 className="font-bold text-base text-slate-900">{leftTitle}</h4>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{leftDesc}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onLeftAction}
+              className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#033A6D] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#022d56] transition shadow-xs cursor-pointer"
+            >
+              <span>{leftActionLabel}</span>
+              <span>→</span>
+            </button>
+          </div>
+
+          <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
+                  <span className="h-2 w-2 rounded-full bg-[#93c5fd]" />
+                  <span>{rightBadge}</span>
+                </div>
+                <RightIcon size={19} className="text-slate-400" />
+              </div>
+              <h4 className="font-bold text-base text-slate-900">{rightTitle}</h4>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{rightDesc}</p>
+            </div>
+
+            <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-white p-3 text-xs sm:text-sm text-slate-700 shadow-2xs border border-slate-100">
+              <Info size={16} className="text-amber-500 shrink-0" />
+              <span>{rightFootnote}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function BeritaAcaraPage() {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -584,8 +714,55 @@ export default function BeritaAcaraPage() {
   const [submitting, setSubmitting] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [viewerDoc, setViewerDoc] = useState({ key: '', html: '', error: '' })
+  const [reloadNonce, setReloadNonce] = useState(0)
 
-  const baseState = loading ? '' : beritaAcaraViewState(pengajuan, user)
+  const latestBa = useMemo(
+    () =>
+      pickLatestBa(
+        pengajuan?.berita_acara ??
+          pengajuan?.raw?.berita_acara ??
+          pengajuan?.beritaAcara ??
+          null,
+      ),
+    [pengajuan],
+  )
+
+  const rawBaStatus =
+    pengajuan?.beritaAcaraStatus ??
+    pengajuan?.raw?.berita_acara_status ??
+    latestBa?.status ??
+    null
+  const normalizedBa = rawBaStatus ? normalizeBaStatus(rawBaStatus) : null
+  const baMeta = normalizedBa ? baStatusMeta(normalizedBa) : null
+
+  const trackerStep = Number(
+    pengajuan?.trackerStep ??
+      pengajuan?.raw?.tracker?.tahap_aktif ??
+      pengajuan?.raw?.tracker?.current_step ??
+      0,
+  )
+
+  const isLockedByBa =
+    normalizedBa === 'submitted' ||
+    normalizedBa === 'approved_kaprodi' ||
+    normalizedBa === 'approved_manit' ||
+    normalizedBa === 'approved_kadep' ||
+    Boolean(
+      latestBa?.submitted_at ||
+        latestBa?.kaprodi_approved_at ||
+        latestBa?.manit_signed_at ||
+        latestBa?.kadep_signed_at,
+    ) ||
+    (Number.isFinite(trackerStep) && trackerStep >= 4)
+
+  const baseState = loading
+    ? ''
+    : normalizedBa === 'completed' || trackerStep >= 7
+      ? '5'
+      : isLockedByBa
+        ? '4A'
+        : beritaAcaraViewState(pengajuan, user)
+
   const viewState = showRevisionForm && baseState === '2' ? '3' : baseState
 
   const suspension = getSuspensionInfo(user, pengajuan)
@@ -595,11 +772,32 @@ export default function BeritaAcaraPage() {
   const [searchParams] = useSearchParams()
   const aksiEmail = searchParams.get('aksi')
   useEffect(() => {
-    if (aksiEmail === 'salah' && baseState === '2') setShowRevisionForm(true)
+    if (aksiEmail === 'salah' && baseState === '2') {
+      setShowRevisionForm(true)
+    } else if (baseState && baseState !== '2') {
+      setShowRevisionForm(false)
+    }
   }, [aksiEmail, baseState])
 
-  const { step: activeStep } = trackingState(pengajuan, user)
+  const { step: baseStep } = trackingState(pengajuan, user)
   const dates = trackingDates(pengajuan)
+
+  const activeStep = useMemo(() => {
+    if (normalizedBa === 'completed' || normalizedBa === 'approved_kadep' || trackerStep >= 7) return 7
+    if (normalizedBa === 'approved_manit') return Math.max(baseStep, 6)
+    if (normalizedBa === 'approved_kaprodi') return Math.max(baseStep, 5)
+    if (normalizedBa === 'submitted' || isLockedByBa) return Math.max(baseStep, 4)
+    return baseStep
+  }, [baseStep, normalizedBa, trackerStep, isLockedByBa])
+
+  const trackerSublabel = useMemo(() => {
+    if (baMeta?.label) return baMeta.label
+    if (activeStep === 3) return 'Perlu Konfirmasi'
+    if (activeStep === 4) return 'Validasi Kaprodi'
+    if (activeStep === 5) return 'TTE Manit'
+    if (activeStep === 6) return 'TTE Kadep'
+    return 'Proses Aktif'
+  }, [baMeta, activeStep])
 
   const identNama = user?.nama || user?.name || ''
   const identNim = cleanNim(user?.nomor_induk || user?.nim)
@@ -613,12 +811,14 @@ export default function BeritaAcaraPage() {
   const beritaAcaraId =
     pengajuan?.beritaAcaraId ||
     pengajuan?.berita_acara_id ||
-    pengajuan?.berita_acara?.id ||
+    latestBa?.id ||
+    latestBa?.berita_acara_id ||
     ''
   const docNumber =
     pengajuan?.nomorDokumen ||
     pengajuan?.nomor_dokumen ||
-    pengajuan?.berita_acara?.nomor_dokumen ||
+    latestBa?.nomor_dokumen ||
+    latestBa?.nomor_surat ||
     ''
 
   const dataBeritaAcara =
@@ -629,8 +829,8 @@ export default function BeritaAcaraPage() {
   const needsDoc = viewState === '2' || viewState === '3' || viewState === '5'
   const docKey =
     viewState === '5'
-      ? `ba-${beritaAcaraId || 'final'}`
-      : `rekap-${pengajuan?.id || 'default'}`
+      ? `ba-${beritaAcaraId || 'final'}-${reloadNonce}`
+      : `rekap-${pengajuan?.id || 'default'}-${reloadNonce}`
   const docLoading = needsDoc && viewerDoc.key !== docKey
 
   useEffect(() => {
@@ -647,18 +847,22 @@ export default function BeritaAcaraPage() {
       if (!payload) return ''
       if (typeof payload === 'string') return payload
       if (typeof payload?.html === 'string' && payload.html.trim()) return payload.html
-      if (typeof payload?.preview_html === 'string' && payload.preview_html.trim()) return payload.preview_html
-      if (typeof payload?.data?.html === 'string' && payload.data.html.trim()) return payload.data.html
+      if (typeof payload?.preview_html === 'string' && payload.preview_html.trim()) {
+        return payload.preview_html
+      }
+      if (typeof payload?.data?.html === 'string' && payload.data.html.trim()) {
+        return payload.data.html
+      }
       return buildRekapHtml(payload, identity)
     }
 
     const loadDocHtml = async () => {
-      if (docKey.startsWith('ba-')) {
+      if (viewState === '5') {
         if (!beritaAcaraId) {
           throw new Error('ID Berita Acara belum tersedia dari server.')
         }
         const d = await previewBeritaAcara(beritaAcaraId)
-        return d?.html || ''
+        return extractHtmlFromPayload(d)
       }
 
       try {
@@ -700,13 +904,13 @@ export default function BeritaAcaraPage() {
     return () => {
       cancelled = true
     }
-  }, [needsDoc, docKey, beritaAcaraId, identNama, identNim, identProdi, dataBeritaAcara])
+  }, [needsDoc, docKey, viewState, beritaAcaraId, identNama, identNim, identProdi, dataBeritaAcara])
 
   const handleConfirmBenar = async () => {
     setSubmitting(true)
     setSubmitErr('')
     try {
-      await konfirmasiData({ konfirmasi: 'benar' })
+      await konfirmasiData({ konfirmasi: 'benar', pernyataan: true })
       await reload()
     } catch (err) {
       setSubmitErr(errorMessage(err, 'Gagal mengirim konfirmasi data'))
@@ -755,8 +959,17 @@ export default function BeritaAcaraPage() {
       const blob = await exportBeritaAcara(beritaAcaraId)
       const url = URL.createObjectURL(blob)
       if (mode === 'open') {
-        const win = window.open(url, '_blank')
-        if (win) win.focus()
+        const win = window.open(url, '_blank', 'noopener,noreferrer')
+        if (!win) {
+          const a = document.createElement('a')
+          a.href = url
+          a.target = '_blank'
+          a.rel = 'noopener noreferrer'
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60000)
       } else {
         const a = document.createElement('a')
         a.href = url
@@ -764,14 +977,21 @@ export default function BeritaAcaraPage() {
         document.body.appendChild(a)
         a.click()
         a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 5000)
       }
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (err) {
       setSubmitErr(errorMessage(err, 'Gagal mengunduh Berita Acara'))
     } finally {
       setDownloading(false)
     }
   }
+
+  const confirmedTimestamp =
+    latestBa?.confirmed_at ||
+    latestBa?.verified_at ||
+    pengajuan?.raw?.confirmed_at ||
+    pengajuan?.updatedAt ||
+    null
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
@@ -792,182 +1012,67 @@ export default function BeritaAcaraPage() {
             </div>
           )}
 
-          {/* TAMPILAN SKORSING: DRAFT BELUM TERSEDIA (KOSONG) */}
           {viewState === 'SUSPENDED_EMPTY' && (
-            <div className="space-y-6">
-              <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
-                <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Berita Acara</h2>
-                <p className="mt-2 text-xs sm:text-sm text-gray-500">
-                  Pusat peninjauan draft, konfirmasi data kelulusan, dan pengunduhan dokumen resmi Berita Acara
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-white p-6 sm:p-10 shadow-sm text-center space-y-6">
-                <div className="relative mx-auto h-20 w-20 flex items-center justify-center rounded-2xl bg-[#eef4ff] text-[#1e3a8a]">
-                  <FileSpreadsheet size={36} />
-                  <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#855b14] border-2 border-white" />
-                  <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-md border border-slate-200 text-slate-600">
-                    <Hourglass size={14} />
-                  </div>
-                </div>
-
-                <div className="max-w-xl mx-auto space-y-1.5">
-                  <h3 className="text-xl font-bold text-gray-950">Draft Belum Tersedia — Masa Skorsing</h3>
-                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-                    Draft Berita Acara belum tersedia selama masa skorsing.
-                    <br />
-                    Data dan dokumen pengajuan sebelumnya tetap tersimpan.
-                    <br />
-                    {endDateFormatted
-                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
-                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto pt-2 text-left">
-                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
-                          <span className="h-2 w-2 rounded-full bg-[#855b14]" />
-                          <span>Status Saat Ini</span>
-                        </div>
-                        <FileUp size={19} className="text-slate-400" />
-                      </div>
-                      <h4 className="font-bold text-base text-slate-900">Skorsing Masih Aktif</h4>
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                        Data dan dokumen sebelumnya hanya dapat dilihat. Pengajuan ulang tersedia setelah skorsing berakhir.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => navigate('/pengajuan-yudisium')}
-                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#033A6D] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#022d56] transition shadow-xs"
-                    >
-                      <span>Hanya Lihat</span>
-                      <span>→</span>
-                    </button>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
-                          <span className="h-2 w-2 rounded-full bg-[#93c5fd]" />
-                          <span>Setelah Masa Skorsing</span>
-                        </div>
-                        <ClipboardCheck size={19} className="text-slate-400" />
-                      </div>
-                      <h4 className="font-bold text-base text-slate-900">
-                        {endDateFormatted ? `Akses Dibuka ${endDateFormatted}` : 'Akses Dibuka Setelah Skorsing'}
-                      </h4>
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                        Data dan dokumen lama tetap tersimpan. Setelah skorsing berakhir, ajukan kembali tanpa perlu mengisi ulang.
-                      </p>
-                    </div>
-
-                    <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-white p-3 text-xs sm:text-sm text-slate-700 shadow-2xs border border-slate-100">
-                      <Info size={16} className="text-amber-500 shrink-0" />
-                      <span>
-                        {endDateFormatted ? `Masa skorsing hingga ${endDateFormatted}` : 'Dalam masa skorsing aktif'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <SuspensionBannerCard
+              heading="Draft Belum Tersedia — Masa Skorsing"
+              descriptionLines={[
+                'Draft Berita Acara belum tersedia selama masa skorsing.',
+                'Data dan dokumen pengajuan sebelumnya tetap tersimpan.',
+                endDateFormatted
+                  ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                  : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.',
+              ]}
+              leftBadge="Status Saat Ini"
+              leftIcon={FileUp}
+              leftTitle="Skorsing Masih Aktif"
+              leftDesc="Data dan dokumen sebelumnya hanya dapat dilihat. Pengajuan ulang tersedia setelah skorsing berakhir."
+              leftActionLabel="Hanya Lihat"
+              onLeftAction={() => navigate('/pengajuan-yudisium')}
+              rightBadge="Setelah Masa Skorsing"
+              rightIcon={ClipboardCheck}
+              rightTitle={
+                endDateFormatted ? `Akses Dibuka ${endDateFormatted}` : 'Akses Dibuka Setelah Skorsing'
+              }
+              rightDesc="Data dan dokumen lama tetap tersimpan. Setelah skorsing berakhir, ajukan kembali tanpa perlu mengisi ulang."
+              rightFootnote={
+                endDateFormatted ? `Masa skorsing hingga ${endDateFormatted}` : 'Dalam masa skorsing aktif'
+              }
+            />
           )}
 
-          {/* TAMPILAN SKORSING: BERITA ACARA DITANGGUHKAN (TERISI) */}
           {viewState === 'SUSPENDED_SUBMITTED' && (
-            <div className="space-y-6">
-              <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
-                <h2 className="text-2xl sm:text-3xl font-bold text-gray-950">Berita Acara</h2>
-                <p className="mt-2 text-xs sm:text-sm text-gray-500">
-                  Pusat peninjauan draft, konfirmasi data kelulusan, dan pengunduhan dokumen resmi Berita Acara
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-white p-6 sm:p-10 shadow-sm text-center space-y-6">
-                <div className="relative mx-auto h-20 w-20 flex items-center justify-center rounded-2xl bg-[#eef4ff] text-[#1e3a8a]">
-                  <FileSpreadsheet size={36} />
-                  <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#855b14] border-2 border-white" />
-                  <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-md border border-slate-200 text-slate-600">
-                    <Hourglass size={14} />
-                  </div>
-                </div>
-
-                <div className="max-w-xl mx-auto space-y-1.5">
-                  <h3 className="text-xl font-bold text-gray-950">Berita Acara Ditangguhkan</h3>
-                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-                    Berita Acara belum dapat diterbitkan karena pengajuan {periodeLabel}
-                    {suspension.durasi
-                      ? ` dibatalkan sementara akibat masa skorsing akademik selama ${suspension.durasi}.`
-                      : ' dibatalkan sementara akibat masa skorsing akademik.'}
-                    <br />
-                    {endDateFormatted
-                      ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
-                      : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto pt-2 text-left">
-                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
-                          <span className="h-2 w-2 rounded-full bg-[#855b14]" />
-                          <span>Status Saat Ini</span>
-                        </div>
-                        <FileUp size={19} className="text-slate-400" />
-                      </div>
-                      <h4 className="font-bold text-base text-slate-900">Masa Skorsing Akademik</h4>
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                        Pengajuan {periodeLabel.replace(/^yudisium\s+/i, '')} ditangguhkan berdasarkan evaluasi Kepala Departemen. Berita Acara final belum dapat diterbitkan.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => navigate('/pengajuan-yudisium/tracking')}
-                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#033A6D] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#022d56] transition shadow-xs"
-                    >
-                      <span>Lihat Status Pengajuan</span>
-                      <span>→</span>
-                    </button>
-                  </div>
-
-                  <div className="rounded-2xl bg-[#f2f5fc] border border-[#dce4f7] p-6 space-y-4 flex flex-col justify-between shadow-2xs">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-800 shadow-2xs border border-slate-100">
-                          <span className="h-2 w-2 rounded-full bg-[#93c5fd]" />
-                          <span>Langkah Selanjutnya</span>
-                        </div>
-                        <ClipboardCheck size={19} className="text-slate-400" />
-                      </div>
-                      <h4 className="font-bold text-base text-slate-900">Pengajuan Kembali</h4>
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                        {endDateFormatted
-                          ? `Anda dapat mendaftar kembali mulai ${endDateFormatted}. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.`
-                          : 'Anda dapat mendaftar kembali setelah masa skorsing selesai. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.'}
-                      </p>
-                    </div>
-
-                    <div className="mt-4 flex items-center gap-2.5 rounded-xl bg-white p-3 text-xs sm:text-sm text-slate-700 shadow-2xs border border-slate-100">
-                      <Info size={16} className="text-amber-500 shrink-0" />
-                      <span>
-                        {endDateFormatted ? `Mulai ${endDateFormatted}` : 'Setelah masa skorsing berakhir'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <SuspensionBannerCard
+              heading="Berita Acara Ditangguhkan"
+              descriptionLines={[
+                `Berita Acara belum dapat diterbitkan karena pengajuan ${periodeLabel}${
+                  suspension.durasi
+                    ? ` dibatalkan sementara akibat masa skorsing akademik selama ${suspension.durasi}.`
+                    : ' dibatalkan sementara akibat masa skorsing akademik.'
+                }`,
+                endDateFormatted
+                  ? `Anda dapat mengajukan kembali mulai ${endDateFormatted}.`
+                  : 'Anda dapat mengajukan kembali setelah masa skorsing berakhir.',
+              ]}
+              leftBadge="Status Saat Ini"
+              leftIcon={FileUp}
+              leftTitle="Masa Skorsing Akademik"
+              leftDesc={`Pengajuan ${periodeLabel.replace(/^yudisium\s+/i, '')} ditangguhkan berdasarkan evaluasi Kepala Departemen. Berita Acara final belum dapat diterbitkan.`}
+              leftActionLabel="Lihat Status Pengajuan"
+              onLeftAction={() => navigate('/pengajuan-yudisium/tracking')}
+              rightBadge="Langkah Selanjutnya"
+              rightIcon={ClipboardCheck}
+              rightTitle="Pengajuan Kembali"
+              rightDesc={
+                endDateFormatted
+                  ? `Anda dapat mendaftar kembali mulai ${endDateFormatted}. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.`
+                  : 'Anda dapat mendaftar kembali setelah masa skorsing selesai. Siapkan berkas sesuai panduan untuk pengajuan pada periode berikutnya.'
+              }
+              rightFootnote={
+                endDateFormatted ? `Mulai ${endDateFormatted}` : 'Setelah masa skorsing berakhir'
+              }
+            />
           )}
 
-          {/* TAMPILAN 1: DRAFT BELUM TERSEDIA */}
           {viewState === '1' && (
             <div className="space-y-6">
               <div className="rounded-2xl bg-white p-5 sm:p-8 shadow-sm">
@@ -1012,7 +1117,7 @@ export default function BeritaAcaraPage() {
                     <button
                       type="button"
                       onClick={() => navigate('/pengajuan-yudisium')}
-                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#142f57] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs"
+                      className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-[#142f57] py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs cursor-pointer"
                     >
                       <span>Menuju Form Pengajuan</span>
                       <span>→</span>
@@ -1044,7 +1149,6 @@ export default function BeritaAcaraPage() {
             </div>
           )}
 
-          {/* TAMPILAN 2: REVIEW DRAFT MAHASISWA */}
           {viewState === '2' && (
             <div className="space-y-6">
               <div className="flex items-start gap-4 rounded-2xl border border-[#cce1f8] bg-[#ebf3fc] p-5 shadow-xs">
@@ -1057,7 +1161,7 @@ export default function BeritaAcaraPage() {
                       Periksa Ketelitian Data Draft Berita Acara Kelulusan
                     </h4>
                     <span className="rounded-md bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800 border border-amber-200 shadow-2xs">
-                      Menunggu Konfirmasi
+                      Formulir Terbuka
                     </span>
                   </div>
                   <p className="mt-1 text-xs sm:text-sm text-slate-900 leading-relaxed">
@@ -1071,6 +1175,7 @@ export default function BeritaAcaraPage() {
                 loading={docLoading}
                 error={viewerDoc.error}
                 docNumber={docNumber}
+                onRetry={() => setReloadNonce((n) => n + 1)}
               />
 
               <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs space-y-5">
@@ -1100,7 +1205,7 @@ export default function BeritaAcaraPage() {
                       setSubmitErr('')
                       setShowRevisionForm(true)
                     }}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border-2 border-red-700 bg-white px-6 py-3 text-xs sm:text-sm font-semibold text-red-700 hover:bg-red-50 transition disabled:opacity-60"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border-2 border-red-700 bg-white px-6 py-3 text-xs sm:text-sm font-semibold text-red-700 hover:bg-red-50 transition disabled:opacity-60 cursor-pointer"
                   >
                     <AlertCircle size={17} className="text-red-700 shrink-0" />
                     <span>Ada Data Salah — Ajukan Revisi</span>
@@ -1110,7 +1215,7 @@ export default function BeritaAcaraPage() {
                     type="button"
                     onClick={handleConfirmBenar}
                     disabled={submitting}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs disabled:opacity-60"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? <Loader2 size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
                     <span>Data Benar &amp; Konfirmasi</span>
@@ -1120,7 +1225,6 @@ export default function BeritaAcaraPage() {
             </div>
           )}
 
-          {/* TAMPILAN 3: FORM REVISI TERBUKA */}
           {viewState === '3' && (
             <div className="space-y-6">
               <div className="flex items-start gap-4 rounded-2xl border border-red-200 bg-red-50/70 p-5 shadow-xs">
@@ -1142,6 +1246,7 @@ export default function BeritaAcaraPage() {
                 loading={docLoading}
                 error={viewerDoc.error}
                 docNumber={docNumber}
+                onRetry={() => setReloadNonce((n) => n + 1)}
               />
 
               <form onSubmit={handleSendRevision} className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
@@ -1207,7 +1312,7 @@ export default function BeritaAcaraPage() {
                         setSubmitErr('')
                         setShowRevisionForm(false)
                       }}
-                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
                     >
                       <ArrowLeft size={16} />
                       <span>Kembali ke Draft BA</span>
@@ -1216,7 +1321,7 @@ export default function BeritaAcaraPage() {
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-red-700 px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-red-800 transition shadow-xs disabled:opacity-60"
+                      className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-red-700 px-7 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-red-800 transition shadow-xs disabled:opacity-60 cursor-pointer"
                     >
                       {submitting ? <Loader2 size={17} className="animate-spin" /> : <SendHorizontal size={17} />}
                       <span>Kirim Catatan Revisi ke Staf Akademik</span>
@@ -1227,7 +1332,6 @@ export default function BeritaAcaraPage() {
             </div>
           )}
 
-          {/* TAMPILAN 4A: KONFIRMASI BENAR */}
           {viewState === '4A' && (
             <div className="space-y-6">
               <div className="rounded-2xl border border-emerald-500/80 border-l-[6px] border-l-emerald-600 bg-white p-6 shadow-xs flex flex-col md:flex-row items-center justify-between gap-5">
@@ -1237,12 +1341,20 @@ export default function BeritaAcaraPage() {
                   </div>
                   <div>
                     <h3 className="text-lg font-bold text-slate-900">Data Draft Berita Acara Telah Dikonfirmasi Benar</h3>
-                    <p className="mt-1 text-xs sm:text-sm text-slate-900 leading-relaxed max-w-2xl">
-                      Terima kasih atas konfirmasi Anda. Data kelulusan Anda telah tervalidasi dan dinyatakan akurat oleh mahasiswa bersangkutan melalui otentikasi resmi SSO UGM. Data kini terkunci dan diteruskan ke Ketua Program Studi untuk proses pengesahan Berita Acara.
+                    <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 px-3 py-0.5 text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                      <span>DATA TERKUNCI — MENUNGGU VALIDASI KAPRODI</span>
+                    </div>
+                    <p className="mt-2 text-xs sm:text-sm text-slate-900 leading-relaxed max-w-2xl">
+                      Konfirmasi Anda telah diterima. Data kelulusan Anda dinyatakan akurat dan kini terkunci secara sistem. Draft Berita Acara diteruskan ke Ketua Program Studi untuk proses validasi dan pengesahan yudisium resmi.
                     </p>
                     <div className="mt-3 flex items-center gap-2 text-xs font-semibold text-slate-900">
                       <Calendar size={15} className="text-emerald-600 shrink-0" />
-                      <span>{pengajuan?.updatedAt ? formatDate(pengajuan.updatedAt, true) : '-'}</span>
+                      <span>
+                        {confirmedTimestamp
+                          ? `Dikonfirmasi: ${formatDate(confirmedTimestamp, true)}`
+                          : 'Dikonfirmasi melalui SSO UGM'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1250,18 +1362,17 @@ export default function BeritaAcaraPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/dashboard')}
-                  className="w-full md:w-auto shrink-0 flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-6 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs my-auto"
+                  className="w-full md:w-auto shrink-0 flex items-center justify-center gap-2 rounded-xl bg-[#142f57] px-6 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#0f2444] transition shadow-xs my-auto cursor-pointer"
                 >
                   <LayoutDashboard size={16} />
                   <span>Kembali ke Dashboard</span>
                 </button>
               </div>
 
-              <ProgressTracker activeStep={activeStep} dates={dates} />
+              <ProgressTracker activeStep={activeStep} dates={dates} activeSublabel={trackerSublabel} />
             </div>
           )}
 
-          {/* TAMPILAN 4B: REVISI TERKIRIM */}
           {viewState === '4B' && (
             <div className="space-y-6">
               <div className="rounded-2xl border border-red-200/90 border-l-[5px] border-l-red-500 bg-gradient-to-r from-white via-white to-amber-50/70 p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
@@ -1292,11 +1403,10 @@ export default function BeritaAcaraPage() {
                 </div>
               </div>
 
-              <ProgressTracker activeStep={activeStep} dates={dates} />
+              <ProgressTracker activeStep={activeStep} dates={dates} activeSublabel={trackerSublabel} />
             </div>
           )}
 
-          {/* TAMPILAN 5: BERITA ACARA TERBIT & SAH */}
           {viewState === '5' && (
             <div className="space-y-6">
               <div className="rounded-2xl bg-[#142f57] p-6 text-white shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
@@ -1316,7 +1426,7 @@ export default function BeritaAcaraPage() {
                     type="button"
                     disabled={downloading}
                     onClick={() => handlePdf('download')}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-[#FFD32A] px-5 py-2.5 text-xs font-bold text-[#8a6b00] hover:bg-amber-300 transition disabled:opacity-60"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-[#FFD32A] px-5 py-2.5 text-xs font-bold text-[#8a6b00] hover:bg-amber-300 transition disabled:opacity-60 cursor-pointer"
                   >
                     {downloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} className="text-[#8a6b00]" />}
                     <span>Unduh Berita Acara (PDF)</span>
@@ -1326,7 +1436,7 @@ export default function BeritaAcaraPage() {
                     type="button"
                     disabled={downloading}
                     onClick={() => handlePdf('open')}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-white/20 px-5 py-2.5 text-xs font-semibold text-white hover:bg-white/30 transition disabled:opacity-60"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-white/20 px-5 py-2.5 text-xs font-semibold text-white hover:bg-white/30 transition disabled:opacity-60 cursor-pointer"
                   >
                     <Printer size={16} />
                     <span>Cetak Dokumen Resmi</span>
@@ -1344,6 +1454,7 @@ export default function BeritaAcaraPage() {
                 error={viewerDoc.error}
                 docNumber={docNumber}
                 footerNote="Format Dokumen Resmi Rapat Yudisium DTEDI SV UGM • Sesuai Standar Akademik Keputusan Departemen"
+                onRetry={() => setReloadNonce((n) => n + 1)}
               />
             </div>
           )}

@@ -3,7 +3,6 @@ import { errorMessage } from '../services/api'
 import { getMyPengajuan } from '../services/mahasiswaApi'
 import { normalizeMyPengajuan } from '../services/mahasiswaStatus'
 
-// Pengajuan milik mahasiswa yang login (GET /api/pengajuan/me). pengajuan = null bila belum mengajukan.
 export default function useMyPengajuan() {
   const [pengajuan, setPengajuan] = useState(null)
   const [loading, setLoading] = useState(true)
