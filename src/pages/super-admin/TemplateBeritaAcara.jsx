@@ -12,6 +12,7 @@ import {
   FileCheck,
   Loader2,
   UserRound,
+  ChevronDown,
   LogOut
 } from 'lucide-react'
 
@@ -24,6 +25,12 @@ const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8001/api').r
 const MAX_TEMPLATE_FILE_BYTES = 10 * 1024 * 1024
 const TEMPLATE_META_STORAGE_KEY = 'siyudis_ba_template_meta_v1'
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+const BA_TEMPLATE_ENDPOINTS = {
+  show: (prodiId) => `/admin/program-studi/${prodiId}/berita-acara-template`,
+  update: (prodiId) => `/admin/program-studi/${prodiId}/berita-acara-template`,
+  preview: (prodiId) => `/admin/program-studi/${prodiId}/berita-acara-template/preview`
+}
 
 const FALLBACK_PLACEHOLDERS = [
   'prodi',
@@ -64,17 +71,71 @@ const SOURCE_GROUPS = [
   { key: 'ttd', title: 'Tanda Tangan & Nama Pejabat (E-Signature)', dot: 'bg-amber-500' }
 ]
 
-const SAMPLE_TEMPLATE = `<div style="font-family: serif;">
-  <h2 style="text-align:center">BERITA ACARA YUDISIUM</h2>
-  <h3 style="text-align:center">{{prodi}} - {{periode}}</h3>
-  <p>Nomor: {{nomor_surat}}</p>
-  <p>Tanggal: {{tanggal_surat}}</p>
-  {{tabel_mahasiswa}}
-  <table width="100%">
+const SAMPLE_TEMPLATE = `<div style="font-family: 'Times New Roman', Times, serif; color: #000000; font-size: 12pt; line-height: 1.5; max-width: 794px; margin: 0 auto; padding: 24px 36px; background-color: #ffffff;">
+  <table style="width: 100%; border-collapse: collapse; border-bottom: 3px double #000000; margin-bottom: 20px; padding-bottom: 8px;">
     <tr>
-      <td>Kaprodi<br>{{ttd_kaprodi}}<br>{{nama_kaprodi}}</td>
-      <td>Ketua Rapat Pleno<br>{{ttd_manit}}<br>{{nama_manit}}</td>
-      <td>Kepala Departemen<br>{{ttd_kadep}}<br>{{nama_kadep}}</td>
+      <td style="width: 86px; vertical-align: middle; text-align: center; padding-bottom: 10px;">
+        <div style="width: 72px; height: 72px; border: 1px solid #94a3b8; border-radius: 50%; margin: 0 auto; line-height: 72px; font-size: 9pt; color: #475569; text-align: center;">
+          LOGO UGM
+        </div>
+      </td>
+      <td style="vertical-align: middle; text-align: center; padding-bottom: 10px;">
+        <div style="font-size: 12pt; font-weight: bold; letter-spacing: 0.4px;">UNIVERSITAS GADJAH MADA</div>
+        <div style="font-size: 12pt; font-weight: bold; letter-spacing: 0.4px;">SEKOLAH VOKASI</div>
+        <div style="font-size: 11pt; font-weight: bold;">DEPARTEMEN TEKNIK ELEKTRO DAN INFORMATIKA</div>
+        <div style="font-size: 9pt; line-height: 1.35; margin-top: 2px;">
+          Gedung Sekip Unit III, Bulaksumur, Yogyakarta 55281<br>
+          Telp./Fax. (0274) 561111 &bull; Laman: https://tedi.sv.ugm.ac.id &bull; Surel: tedi.sv@ugm.ac.id
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  <div style="text-align: center; margin-bottom: 18px;">
+    <div style="font-size: 13pt; font-weight: bold; text-decoration: underline; letter-spacing: 0.5px;">
+      BERITA ACARA YUDISIUM
+    </div>
+    <div style="font-size: 11pt; margin-top: 4px;">
+      Program Studi {{prodi}} &mdash; Periode {{periode}}
+    </div>
+    <div style="font-size: 11pt; margin-top: 2px;">
+      Nomor: {{nomor_surat}}
+    </div>
+  </div>
+
+  <p style="text-align: justify; margin: 0 0 12px 0;">
+    Pada hari ini, tanggal <strong>{{tanggal_surat}}</strong>, bertempat di Departemen Teknik Elektro dan Informatika, Sekolah Vokasi, Universitas Gadjah Mada, telah dilaksanakan Rapat Pleno Yudisium bagi mahasiswa Program Studi <strong>{{prodi}}</strong> Periode <strong>{{periode}}</strong>.
+  </p>
+
+  <div style="margin: 14px 0 18px 0;">
+    {{tabel_mahasiswa}}
+  </div>
+
+  <table style="width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 11pt;">
+    <tr>
+      <td colspan="3" style="text-align: right; padding-bottom: 14px;">
+        Yogyakarta, {{tanggal_surat}}
+      </td>
+    </tr>
+    <tr>
+      <td style="width: 33.3%; text-align: center; vertical-align: top; padding: 0 6px;">
+        <div>Mengetahui,</div>
+        <div style="font-weight: bold;">Ketua Departemen</div>
+        <div style="height: 76px; line-height: 76px; margin: 4px 0;">{{ttd_kadep}}</div>
+        <div style="font-weight: bold; text-decoration: underline;">{{nama_kadep}}</div>
+      </td>
+      <td style="width: 33.3%; text-align: center; vertical-align: top; padding: 0 6px;">
+        <div>Menyetujui,</div>
+        <div style="font-weight: bold;">Ketua Rapat Pleno (Manit)</div>
+        <div style="height: 76px; line-height: 76px; margin: 4px 0;">{{ttd_manit}}</div>
+        <div style="font-weight: bold; text-decoration: underline;">{{nama_manit}}</div>
+      </td>
+      <td style="width: 33.3%; text-align: center; vertical-align: top; padding: 0 6px;">
+        <div>Mengajukan,</div>
+        <div style="font-weight: bold;">Ketua Program Studi</div>
+        <div style="height: 76px; line-height: 76px; margin: 4px 0;">{{ttd_kaprodi}}</div>
+        <div style="font-weight: bold; text-decoration: underline;">{{nama_kaprodi}}</div>
+      </td>
     </tr>
   </table>
 </div>`
@@ -214,9 +275,10 @@ class PageErrorBoundary extends Component {
   }
 }
 
-function ProfileAvatar({ photo, size = 'normal' }) {
+function ProfileAvatar({ photo, name = '', size = 'normal' }) {
   const [imgError, setImgError] = useState(false)
   const large = size === 'large'
+  const initial = (name || 'S').trim().charAt(0).toUpperCase()
 
   if (photo && !imgError) {
     return (
@@ -224,8 +286,8 @@ function ProfileAvatar({ photo, size = 'normal' }) {
         src={photo}
         alt="Foto profil"
         onError={() => setImgError(true)}
-        className={`rounded-full border border-[#E2E8F0] object-cover ${
-          large ? 'h-20 w-20' : 'h-8 w-8'
+        className={`rounded-full border-4 border-[#EEF2F6] object-cover ${
+          large ? 'h-20 w-20' : 'h-9 w-9 sm:h-10 sm:w-10'
         }`}
       />
     )
@@ -233,30 +295,32 @@ function ProfileAvatar({ photo, size = 'normal' }) {
 
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-full bg-[#CBD5E1] text-white ${
-        large ? 'h-20 w-20' : 'h-8 w-8'
+      className={`flex shrink-0 items-center justify-center rounded-full bg-[#0E8388] font-bold text-white ${
+        large ? 'h-20 w-20 text-2xl' : 'h-9 w-9 text-sm sm:h-10 sm:w-10'
       }`}
     >
-      <UserRound size={large ? 34 : 18} strokeWidth={2} />
+      {initial}
     </div>
   )
 }
 
 function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfileOpen }) {
   return (
-    <div className="absolute right-0 top-[52px] z-50 w-[300px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)] sm:w-[330px]">
+    <div className="absolute right-0 top-[56px] z-50 w-[300px] overflow-hidden rounded-2xl border border-[#E1E7EF] bg-white shadow-[0_18px_45px_rgba(0,0,0,0.15)] sm:top-[65px] sm:w-[340px]">
       <div className="flex flex-col items-center px-5 pb-5 pt-6">
-        <ProfileAvatar photo={user?.avatar} size="large" />
-        <p className="mt-3.5 max-w-[260px] truncate text-center text-[17px] font-extrabold text-[#111827]">
+        <ProfileAvatar photo={user?.avatar} name={displayName} size="large" />
+        <p className="mt-4 max-w-[260px] truncate text-center text-[17px] font-extrabold text-[#111827] sm:max-w-[290px] sm:text-[18px]">
           {displayName}
         </p>
       </div>
+
       <div className="h-px bg-[#EDF0F4]" />
+
       <button
         type="button"
         onClick={() => {
           setProfileOpen(false)
-          navigate('/profile', { state: { fromSuperAdmin: true } })
+          navigate('/profile')
         }}
         className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-[#F7F9FC]"
       >
@@ -268,7 +332,9 @@ function ProfileDropdown({ user, displayName, navigate, handleLogout, setProfile
           <p className="mt-0.5 text-[11px] text-[#7A8493]">Ubah nama dan foto profil</p>
         </div>
       </button>
+
       <div className="mx-5 h-px bg-[#EDF0F4]" />
+
       <button
         type="button"
         onClick={handleLogout}
@@ -359,7 +425,6 @@ function TemplateBeritaAcaraContent() {
   const textareaRef = useRef(null)
 
   const displayName = currentUser?.nama || currentUser?.name || 'Ningrum'
-  const headerName = String(displayName).trim().split(/\s+/)[0] || 'Ningrum'
 
   useEffect(() => {
     const onDocClick = (e) => {
@@ -422,7 +487,7 @@ function TemplateBeritaAcaraContent() {
       const items = await Promise.all(
         prodis.map(async (prodi) => {
           try {
-            const res = await apiRequest('GET', `/admin/program-studi/${prodi.id}/berita-acara-template`)
+            const res = await apiRequest('GET', BA_TEMPLATE_ENDPOINTS.show(prodi.id))
             const root = res?.data ?? {}
             const payload = root?.data ?? root ?? {}
             const nestedTemplateObj =
@@ -437,7 +502,7 @@ function TemplateBeritaAcaraContent() {
               root?.meta
             ]
 
-            const allowedRaw = payload?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS
+            const allowedRaw = payload?.allowed_placeholders ?? root?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS
             const allowed =
               Array.isArray(allowedRaw) && allowedRaw.length > 0
                 ? allowedRaw.map(stripBraces).filter(Boolean)
@@ -481,24 +546,31 @@ function TemplateBeritaAcaraContent() {
               writeTemplateMeta(prodi.id, null)
             }
 
-            const fileName = hasActiveTemplate
-              ? serverFileName || savedMeta.fileName || null
-              : null
-            const updatedAt = hasActiveTemplate
-              ? serverUpdatedAt || savedMeta.updatedAt || null
-              : null
-
             return {
               prodi,
               template: rawTemplate,
-              fileName,
-              updatedAt,
+              fileName: hasActiveTemplate ? serverFileName || savedMeta.fileName || null : null,
+              updatedAt: hasActiveTemplate ? serverUpdatedAt || savedMeta.updatedAt || null : null,
               statusTemplate: payload?.status_template ?? null,
               versi: payload?.versi ?? null,
               allowed,
               error: ''
             }
           } catch (err) {
+            const status = err?.response?.status
+            if (status === 404) {
+              writeTemplateMeta(prodi.id, null)
+              return {
+                prodi,
+                template: null,
+                fileName: null,
+                updatedAt: null,
+                statusTemplate: null,
+                versi: null,
+                allowed: FALLBACK_PLACEHOLDERS,
+                error: ''
+              }
+            }
             return {
               prodi,
               template: null,
@@ -549,7 +621,7 @@ function TemplateBeritaAcaraContent() {
       try {
         const res = await apiRequest(
           'POST',
-          `/admin/program-studi/${editItem.prodi.id}/berita-acara-template/preview`,
+          BA_TEMPLATE_ENDPOINTS.preview(editItem.prodi.id),
           { template: draft }
         )
         const serverHtml = res?.data?.html ?? res?.data?.data?.html
@@ -660,7 +732,7 @@ function TemplateBeritaAcaraContent() {
 
       const res = await apiRequest(
         'PUT',
-        `/admin/program-studi/${editItem.prodi.id}/berita-acara-template`,
+        BA_TEMPLATE_ENDPOINTS.update(editItem.prodi.id),
         { template: draft, file_name: targetFileName }
       )
 
@@ -714,12 +786,18 @@ function TemplateBeritaAcaraContent() {
             <button
               type="button"
               onClick={() => setProfileOpen((open) => !open)}
-              className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-slate-50"
+              className="flex items-center gap-2.5 rounded-full p-1 transition hover:bg-gray-50 sm:rounded-xl sm:px-2 sm:py-1.5"
             >
-              <ProfileAvatar photo={currentUser?.avatar} size="normal" />
-              <p className="hidden max-w-[140px] truncate text-[13px] font-semibold text-slate-900 sm:block">
-                {headerName}
+              <ProfileAvatar photo={currentUser?.avatar} name={displayName} size="normal" />
+              <p className="hidden max-w-[220px] truncate text-[14px] font-bold text-gray-900 md:block">
+                {displayName}
               </p>
+              <ChevronDown
+                size={18}
+                className={`hidden text-gray-500 transition md:block ${
+                  profileOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
             {profileOpen && (
               <ProfileDropdown

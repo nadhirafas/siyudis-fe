@@ -30,7 +30,6 @@ import {
 } from '../../services/riwayat'
 
 const PAGE_SIZE = 10
-const SKORSING_META_STORAGE_KEY = 'siyudis_skorsing_meta_v1'
 
 const LIST_ENDPOINTS = [
   '/admin/riwayat',
@@ -97,30 +96,6 @@ async function fetchFirstAvailable(endpoints, params = {}) {
 // ==========================================
 // LOCAL STORAGE META SKORSING
 // ==========================================
-function readSkorsingMetaMap() {
-  try {
-    const raw = localStorage.getItem(SKORSING_META_STORAGE_KEY)
-    const parsed = raw ? JSON.parse(raw) : {}
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function writeSkorsingMeta(key, meta) {
-  if (!key && key !== 0) return
-  try {
-    const map = readSkorsingMetaMap()
-    if (!meta) {
-      delete map[String(key)]
-    } else {
-      map[String(key)] = { ...map[String(key)], ...meta }
-    }
-    localStorage.setItem(SKORSING_META_STORAGE_KEY, JSON.stringify(map))
-  } catch {
-  }
-}
-
 // ==========================================
 // PROFILE AVATAR & DROPDOWN
 // ==========================================
@@ -519,83 +494,6 @@ function extractRiwayatCollection(payload) {
   return { items: [], total: 0, lastPage: 1, currentPage: 1 }
 }
 
-function isUserSuspendedOrInactive(rawUser) {
-  if (!rawUser || typeof rawUser !== 'object') return false
-  if (rawUser.is_active === false || rawUser.is_active === 0) return true
-  if (rawUser.active === false || rawUser.active === 0) return true
-  const statusLower = String(rawUser.status || rawUser.account_status || '').trim().toLowerCase()
-  return ['inactive', 'nonaktif', 'suspended', 'skorsing', 'blocked', 'disabled'].includes(statusLower)
-}
-
-function isMahasiswaUser(rawUser) {
-  if (!rawUser || typeof rawUser !== 'object') return false
-  const roles = Array.isArray(rawUser.roles)
-    ? rawUser.roles
-    : rawUser.role
-      ? [rawUser.role]
-      : []
-  const roleStr = roles.map(extractRoleLabel).join(' ').toLowerCase()
-  return roleStr.includes('mahasiswa') || roleStr.includes('student') || Boolean(rawUser.nim)
-}
-
-function normalizeSkorsingFromUser(rawUser, metaMap) {
-  if (!rawUser || typeof rawUser !== 'object') return null
-  const userId = rawUser.user_id ?? rawUser.id
-  const prodiObj =
-    rawUser.program_studi ||
-    rawUser.programStudi ||
-    rawUser.prodi ||
-    {}
-
-  const prodiName =
-    extractRoleLabel(
-      prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj
-    ) || '-'
-
-  const savedMeta = metaMap[String(userId)] || {}
-  const active = isUserSuspendedOrInactive(rawUser)
-
-  const startRaw =
-    savedMeta.startDate ||
-    rawUser.skorsing_mulai_at ||
-    rawUser.suspended_at ||
-    rawUser.updated_at ||
-    toInputDate(new Date())
-  const startDate = String(startRaw).slice(0, 10)
-  const durationValue = Number(savedMeta.durationValue ?? rawUser.duration_value ?? 4) || 4
-  const durationUnit = extractRoleLabel(savedMeta.durationUnit ?? rawUser.duration_unit ?? 'Bulan') || 'Bulan'
-
-  const endRaw =
-    savedMeta.endDate ||
-    rawUser.skorsing_selesai_at ||
-    addDurationSafe(startDate, durationValue, durationUnit)
-  const endDate = String(endRaw).slice(0, 10)
-
-  const statusLabel = active
-    ? `Diskors ${durationValue} ${durationUnit} (s.d. ${formatDisplayDate(endDate)})`
-    : 'Skorsing Dicabut (Aktif)'
-
-  return {
-    id: userId,
-    userId,
-    name:
-      extractRoleLabel(rawUser.nama || rawUser.name || 'Mahasiswa') || 'Mahasiswa',
-    nim:
-      extractRoleLabel(rawUser.nomor_induk || rawUser.nim || rawUser.email || '-') || '-',
-    prodi: prodiName,
-    durationValue,
-    durationUnit,
-    startDate,
-    endDate,
-    reason:
-      extractRoleLabel(
-        savedMeta.reason || rawUser.reason || rawUser.alasan || ''
-      ) || 'Akun mahasiswa dalam masa skorsing berdasarkan keputusan departemen.',
-    active,
-    statusLabel,
-  }
-}
-
 function normalizeSkorsingItem(rawItem, metaMap = {}) {
   if (!rawItem || typeof rawItem !== 'object') return null
   const userObj = rawItem.user || rawItem.mahasiswa || {}
@@ -612,7 +510,7 @@ function normalizeSkorsingItem(rawItem, metaMap = {}) {
 
   const prodiName =
     extractRoleLabel(
-      prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama || prodiObj?.name || prodiObj
+      prodiObj?.singkatan || prodiObj?.kode || prodiObj?.nama_prodi || prodiObj?.nama || prodiObj?.name || prodiObj
     ) || '-'
 
   const startRaw =
@@ -622,9 +520,11 @@ function normalizeSkorsingItem(rawItem, metaMap = {}) {
     rawItem.created_at ||
     toInputDate(new Date())
   const startDate = String(startRaw).slice(0, 10)
-  const durationValue = Number(savedMeta.durationValue ?? rawItem.duration_value ?? rawItem.durasi_nilai ?? 4) || 4
-  const durationUnit =
-    extractRoleLabel(savedMeta.durationUnit ?? rawItem.duration_unit ?? rawItem.durasi_satuan ?? 'Bulan') || 'Bulan'
+  const durationValue =
+    Number(savedMeta.durationValue ?? rawItem.durasi ?? rawItem.duration_value ?? rawItem.durasi_nilai ?? 4) || 4
+  // Satuan dari server huruf kecil (hari/minggu/bulan/tahun); pilihan popout memakai huruf kapital di depan
+  const rawUnit = String(savedMeta.durationUnit ?? rawItem.satuan ?? rawItem.duration_unit ?? rawItem.durasi_satuan ?? 'Bulan')
+  const durationUnit = extractRoleLabel(rawUnit.charAt(0).toUpperCase() + rawUnit.slice(1).toLowerCase()) || 'Bulan'
 
   const endRaw =
     savedMeta.endDate ||
@@ -635,12 +535,12 @@ function normalizeSkorsingItem(rawItem, metaMap = {}) {
   const endDate = String(endRaw).slice(0, 10)
 
   const statusLower = String(rawItem.status || '').toLowerCase()
-  const active =
+  const inactiveByStatus =
     rawItem.is_active === false ||
     rawItem.is_active === 0 ||
     ['inactive', 'revoked', 'dicabut', 'cancelled', 'expired', 'selesai', 'active'].includes(statusLower)
-      ? false
-      : true
+  // GET /admin/skorsing mengirim berjalan = true selama masa skorsing belum berakhir
+  const active = typeof rawItem.berjalan === 'boolean' ? rawItem.berjalan : !inactiveByStatus
 
   const statusLabel = active
     ? extractRoleLabel(rawItem.status_label) ||
@@ -670,13 +570,6 @@ function normalizeSkorsingItem(rawItem, metaMap = {}) {
     active,
     statusLabel,
   }
-}
-
-function extractUsersArray(payload) {
-  const root = payload?.data ?? payload
-  if (Array.isArray(root?.data)) return root.data
-  if (Array.isArray(root)) return root
-  return []
 }
 
 function extractSkorsingCollection(payload, metaMap = {}) {
@@ -1152,34 +1045,16 @@ function RiwayatPerubahanContent() {
   const loadSkorsingList = useCallback(async (seq) => {
     setLoadingSkorsing(true)
     setSkorsingError('')
-    const metaMap = readSkorsingMetaMap()
 
     try {
-      const res = await api.get('/admin/users', {
-        params: { limit: 200, per_page: 200 },
-      })
+      // Daftar skorsing diambil dari data skorsing di server; akun mahasiswa tidak dinonaktifkan
+      const res = await api.get('/admin/skorsing')
       if (seq !== loadSeqRef.current) return
-
-      const users = extractUsersArray(res)
-      const suspendedUsers = users
-        .filter((u) => isMahasiswaUser(u) && isUserSuspendedOrInactive(u))
-        .map((u) => normalizeSkorsingFromUser(u, metaMap))
-        .filter(Boolean)
-
-      setSkorsingUsers(suspendedUsers)
-    } catch (usersErr) {
+      setSkorsingUsers(extractSkorsingCollection(res).filter((item) => item.active))
+    } catch (err) {
       if (seq !== loadSeqRef.current) return
-      try {
-        const fallbackRes = await api.get('/admin/skorsing', {
-          params: { limit: 50, per_page: 50 },
-        })
-        if (seq !== loadSeqRef.current) return
-        setSkorsingUsers(extractSkorsingCollection(fallbackRes, metaMap))
-      } catch {
-        if (seq !== loadSeqRef.current) return
-        setSkorsingUsers([])
-        setSkorsingError(errorMessage(usersErr, 'Gagal memuat daftar mahasiswa diskors dari server'))
-      }
+      setSkorsingUsers([])
+      setSkorsingError(errorMessage(err, 'Gagal memuat daftar mahasiswa diskors dari server'))
     } finally {
       if (seq === loadSeqRef.current) {
         setLoadingSkorsing(false)
@@ -1325,25 +1200,12 @@ function RiwayatPerubahanContent() {
     reason,
   }) => {
     setSkorsingNotice('')
-    const targetUserId = student?.userId ?? student?.id
-
-    await api.patch(`/admin/users/${targetUserId}/status`, {
-      status: 'inactive',
-      is_active: false,
-      duration_value: durationValue,
-      duration_unit: durationUnit,
-      start_date: startDate,
-      end_date: endDate,
-      reason,
-    })
-
-    writeSkorsingMeta(targetUserId, {
-      durationValue,
-      durationUnit,
-      startDate,
-      endDate,
-      reason,
-      updatedAt: new Date().toISOString(),
+    await api.put(`/admin/skorsing/${student.id}`, {
+      durasi: Number(durationValue),
+      satuan: String(durationUnit).toLowerCase(),
+      tanggal_mulai: startDate,
+      tanggal_berakhir: endDate,
+      alasan: reason,
     })
 
     await load()
@@ -1353,27 +1215,9 @@ function RiwayatPerubahanContent() {
   const handleCabutSkorsing = async (student) => {
     setSkorsingNotice('')
     setSkorsingBusyId(student.id)
-    const targetUserId = student?.userId ?? student?.id
 
     try {
-      try {
-        await api.patch(`/admin/users/${targetUserId}/status`, {
-          status: 'active',
-          is_active: true,
-        })
-      } catch (patchErr) {
-        const statusCode = patchErr?.status ?? patchErr?.response?.status
-        if (statusCode === 404 || statusCode === 405) {
-          await api.delete(`/admin/skorsing/${student.id}`)
-        } else {
-          throw patchErr
-        }
-      }
-
-      writeSkorsingMeta(targetUserId, null)
-      if (student.id !== targetUserId) {
-        writeSkorsingMeta(student.id, null)
-      }
+      await api.delete(`/admin/skorsing/${student.id}`)
 
       await load()
       setSkorsingNotice(

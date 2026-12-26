@@ -176,3 +176,86 @@ export function exportBeritaAcaraPdf(id, options = {}) {
     timeoutMs: options.timeoutMs ?? PDF_TIMEOUT_MS,
   })
 }
+
+// =========================================================
+// SHARED HELPERS (Sinkronisasi Dashboard, Panduan, Profile & 3 Role BA)
+// =========================================================
+export function normalizeRolePrefix(roleValue, pathname = '') {
+  const raw =
+    typeof roleValue === 'object' && roleValue !== null
+      ? roleValue.name || roleValue.kode || roleValue.slug || ''
+      : roleValue || ''
+
+  const r = String(raw).trim().toLowerCase()
+  if (r.includes('kadep') || r.includes('kepala_departemen') || r.includes('kepala departemen')) {
+    return 'kadep'
+  }
+  if (r.includes('manit')) return 'manit'
+  if (r.includes('kaprodi') || r.includes('kepala_program_studi')) return 'kaprodi'
+
+  if (pathname.startsWith('/kadep')) return 'kadep'
+  if (pathname.startsWith('/manit')) return 'manit'
+  return 'kaprodi'
+}
+
+export function resolveProdiCode(ba) {
+  const raw = (
+    ba?.program_studi?.kode_prodi ||
+    ba?.program_studi?.singkatan ||
+    ba?.program_studi?.nama_prodi ||
+    ba?.prodi ||
+    ''
+  ).toUpperCase()
+
+  if (raw.includes('TRIK') || raw.includes('INSTRUMENTASI')) return 'TRIK'
+  if (raw.includes('TRPL') || raw.includes('PERANGKAT LUNAK')) return 'TRPL'
+  if (raw.includes('TRI') || raw.includes('INTERNET')) return 'TRI'
+  if (raw.includes('TRE') || raw.includes('ELEKTRO')) return 'TRE'
+  return raw || 'TRPL'
+}
+
+export function formatDateIndo(dateString) {
+  if (!dateString) return '-'
+  const date = new Date(dateString)
+  if (Number.isNaN(date.getTime())) return dateString
+  return date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+export function isPendingForRole(item, role) {
+  const st = String(item?.status || '').toLowerCase()
+  if (role === 'kaprodi') {
+    return (st === 'diajukan' || st === 'submitted') && !item?.approved_kaprodi_at
+  }
+  if (role === 'manit') {
+    return st === 'approved_kaprodi' && !item?.approved_manit_at
+  }
+  if (role === 'kadep') {
+    return (
+      (st === 'approved_manit' && !item?.approved_kadep_at) ||
+      (st === 'approved_kaprodi' && Boolean(item?.approved_manit_at) && !item?.approved_kadep_at)
+    )
+  }
+  return false
+}
+
+export function injectBaMetaIntoHtml(html, { nomorSurat, tanggalFormatted } = {}) {
+  if (!html || typeof html !== 'string') return ''
+  let out = html
+  if (nomorSurat) {
+    out = out.replace(
+      /(Nomor(?:\s+Surat|\s+Dokumen)?\s*:\s*(?:<[^>]+>)*)([-–—\s]*)(<|\n|$)/i,
+      `$1<strong>${nomorSurat}</strong>$3`
+    )
+  }
+  if (tanggalFormatted && tanggalFormatted !== '-') {
+    out = out.replace(
+      /(Tanggal(?:\s+Surat|\s+Dokumen)?\s*:\s*(?:<[^>]+>)*)([-–—\s]*)(<|\n|$)/i,
+      `$1<strong>${tanggalFormatted}</strong>$3`
+    )
+  }
+  return out
+}

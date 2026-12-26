@@ -975,8 +975,19 @@ export function trackingState(p, user = null) {
   return { step: 2, mode: 'normal', canEdit: s === 'submitted' }
 }
 
+// Tanggal selesai tiap tahap dari GET /pengajuan/me; tahap 7 (BA terbit) sama dengan pengesahan Kadep
 export function trackingDates(p) {
-  return { 1: p?.submittedAt ? formatDate(p.submittedAt) : '' }
+  const raw = p?.raw && typeof p.raw === 'object' ? p.raw : p || {}
+  const fmt = (v) => (v ? formatDate(v) : '')
+  return {
+    1: fmt(p?.submittedAt ?? raw.submitted_at),
+    2: fmt(raw.verified_at),
+    3: fmt(raw.student_confirmed_at),
+    4: fmt(raw.kaprodi_approved_at),
+    5: fmt(raw.manit_signed_at),
+    6: fmt(raw.kadep_signed_at),
+    7: fmt(raw.kadep_signed_at),
+  }
 }
 
 export function beritaAcaraViewState(p, user = null) {

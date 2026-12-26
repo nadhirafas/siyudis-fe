@@ -1195,31 +1195,26 @@ function StudentDetailView({ studentId, initialMode = 'periksa', forms = [], onC
     const persenNilaiD = toNumOrNull(persenNilaiDRaw)
     const sksDitempuh = toNumOrNull(sksDitempuhRaw)
     const similarityIndex = toNumOrNull(similarityRaw)
-    const skorBahasaInggris = String(skorInggrisRaw || '').trim() || null
+    // Skor harus angka; jawaban berupa alamat file (dokumen sertifikat) tidak dipakai
+    const skorBahasaInggris = toNumOrNull(skorInggrisRaw)
     const statusJudulPa = String(statusJudulPaRaw || '').trim() || null
     const statusBebasPelanggaran = toBoolOrNull(statusBebasRaw)
 
-    const missing = []
-    if (persenNilaiD === null) missing.push('Persentase nilai D wajib diisi')
-    if (sksDitempuh === null) missing.push('SKS ditempuh wajib diisi')
-    if (similarityIndex === null) missing.push('Similarity index wajib diisi')
-    if (!skorBahasaInggris) missing.push('Skor bahasa Inggris wajib diisi')
-    if (!statusJudulPa) missing.push('Status judul PA wajib diisi')
-    if (statusBebasPelanggaran === null) missing.push('Status bebas pelanggaran wajib diisi')
-
-    if (missing.length > 0) {
-      throw new Error(`${missing.join('. ')}.`)
-    }
-
-    const payload = {
-      predikat_kelulusan: trimmedPredikat,
-      predikat: trimmedPredikat,
+    // Saat verifikasi cukup predikat. Atribut lain diisi staf di halaman Berita Acara dan
+    // dicek lengkap oleh backend sebelum draft dikirim; atribut kosong tidak dikirim agar
+    // isian staf yang sudah ada tidak tertimpa.
+    const atribut = {
       persen_nilai_d: persenNilaiD,
       sks_ditempuh: sksDitempuh,
       similarity_index: similarityIndex,
       skor_bahasa_inggris: skorBahasaInggris,
       status_judul_pa: statusJudulPa,
       status_bebas_pelanggaran: statusBebasPelanggaran,
+    }
+    const payload = {
+      predikat_kelulusan: trimmedPredikat,
+      predikat: trimmedPredikat,
+      ...Object.fromEntries(Object.entries(atribut).filter(([, value]) => value !== null)),
     }
 
     const effectiveIpk = pickVal(
@@ -1726,6 +1721,7 @@ const EMPTY_PERIOD = {
   tgl_tutup: '',
   batas_waktu: '23:59',
   tgl_yudisium: '',
+  jam_yudisium: '09:00',
 }
 
 function periodFromEvent(ev) {
@@ -1736,6 +1732,7 @@ function periodFromEvent(ev) {
     tgl_tutup: toDateInput(ev.tgl_tutup),
     batas_waktu: toTimeInput(ev.tgl_tutup, '23:59'),
     tgl_yudisium: toDateInput(ev.tgl_yudisium),
+    jam_yudisium: toTimeInput(ev.tgl_yudisium, '09:00'),
   }
 }
 
@@ -1767,7 +1764,8 @@ function PeriodSection({ events, forms, onReload }) {
     Boolean(form.tgl_buka) &&
     Boolean(form.tgl_tutup) &&
     Boolean(form.batas_waktu) &&
-    Boolean(form.tgl_yudisium)
+    Boolean(form.tgl_yudisium) &&
+    Boolean(form.jam_yudisium)
 
   const buildBody = (activeFlag) => {
     const resolvedFormId = Number(form.form_id || current?.form_id || forms[0]?.id || 0)
@@ -1778,7 +1776,7 @@ function PeriodSection({ events, forms, onReload }) {
       periode: nama,
       tgl_buka: combineDateTime(form.tgl_buka, '00:00'),
       tgl_tutup: combineDateTime(form.tgl_tutup, form.batas_waktu || '23:59'),
-      tgl_yudisium: combineDateTime(form.tgl_yudisium, '09:00'),
+      tgl_yudisium: combineDateTime(form.tgl_yudisium, form.jam_yudisium || '09:00'),
       is_active: activeFlag,
     }
   }
@@ -1800,17 +1798,11 @@ function PeriodSection({ events, forms, onReload }) {
     setBusy(true)
     setNotice(null)
     try {
-      if (isClosed && current?.id) {
-        await updateEvent(current.id, payload)
-        await onReload()
-        setDraft(null)
-        setNotice({ type: 'success', text: 'Periode yudisium berhasil dibuka kembali.' })
-      } else {
-        await createEvent(payload)
-        await onReload()
-        setDraft(null)
-        setNotice({ type: 'success', text: 'Periode yudisium baru berhasil dibuka.' })
-      }
+      // Selalu membuat periode baru (beserta 4 draf BA); periode yang sudah ditutup tidak dibuka ulang
+      await createEvent(payload)
+      await onReload()
+      setDraft(null)
+      setNotice({ type: 'success', text: 'Periode yudisium baru berhasil dibuka.' })
     } catch (err) {
       setNotice({ type: 'error', text: errorMessage(err, 'Gagal membuka periode') })
     } finally {
@@ -1988,6 +1980,19 @@ function PeriodSection({ events, forms, onReload }) {
                   type="date"
                   value={form.tgl_yudisium}
                   onChange={(e) => setForm({ ...form, tgl_yudisium: e.target.value })}
+                  className={fieldCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>
+                  <span>Jam Yudisium (WIB)</span>
+                  <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  type="time"
+                  value={form.jam_yudisium}
+                  onChange={(e) => setForm({ ...form, jam_yudisium: e.target.value })}
                   className={fieldCls}
                 />
               </div>

@@ -483,7 +483,16 @@ export default function useYudisiumForm(mode = 'create') {
             const memberIds = new Set(
               (f.memberFields?.length ? f.memberFields : [f]).map((m) => String(m.id))
             )
-            const fv = p.fieldValues.find((v) => memberIds.has(String(v.fieldId)))
+            // Tiap periode memakai salinan form dengan ID isian baru; saat daftar ulang di periode
+            // berikutnya, jawaban lama dicocokkan lewat nama isian kalau ID-nya tidak cocok
+            const fieldNameKey = String(f.name || '').trim().toLowerCase()
+            const fv =
+              p.fieldValues.find((v) => memberIds.has(String(v.fieldId))) ||
+              (fieldNameKey
+                ? p.fieldValues.find(
+                    (v) => String(v.name || '').trim().toLowerCase() === fieldNameKey
+                  )
+                : undefined)
             if (!fv || fv.value === '' || fv.value === null) return
             if (isFileType(f.type)) {
               const fieldValueId = fv.id ?? fv.fieldValueId

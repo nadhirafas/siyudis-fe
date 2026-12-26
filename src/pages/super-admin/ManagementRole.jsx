@@ -153,6 +153,7 @@ const ROLE_META = {
 
 const ROLE_ORDER = ['mahasiswa', 'staf_akademik', 'kaprodi', 'manit', 'kadep', 'super_admin']
 const MULTI_ROLE_ALLOWED = new Set(['super_admin', 'staf_akademik'])
+const MULTI_ROLE_WARNING = 'Multi-role hanya diizinkan untuk kombinasi Super Admin dan Staf Akademik.'
 
 const inputCls =
   'w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs outline-none focus:border-blue-500 bg-white'
@@ -419,6 +420,7 @@ export default function ManajemenRole() {
   const [selectedUserModal, setSelectedUserModal] = useState(null)
   const [editForm, setEditForm] = useState(EMPTY_FORM)
   const [roleSelectionError, setRoleSelectionError] = useState('')
+  const [multiRoleNoticeVisible, setMultiRoleNoticeVisible] = useState(false)
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
 
   // Riwayat aktivitas per pengguna terpilih
@@ -597,6 +599,7 @@ export default function ManajemenRole() {
   const handleOpenUserModal = (user) => {
     const initialIds = getInitialRoleIdsForUser(user, roles)
     setRoleSelectionError('')
+    setMultiRoleNoticeVisible(false)
     setSelectedUserModal(user)
     setEditForm({
       nama: user.nama,
@@ -610,33 +613,44 @@ export default function ManajemenRole() {
 
   const handleToggleUserRole = (roleId, isChecked) => {
     const strId = String(roleId)
+    const targetRole = roles.find((r) => String(r.id) === strId)
+    const targetKey = roleKey(targetRole?.name ?? targetRole?.nama ?? targetRole?.nama_role ?? '')
+
     const currentIds = Array.isArray(editForm.role_ids)
       ? editForm.role_ids.map(String)
       : editForm.role_id
       ? [String(editForm.role_id)]
       : []
 
-    const nextSet = new Set(currentIds)
-    if (isChecked) {
-      nextSet.add(strId)
+    let nextIds
+    let blockedAttempt = false
+
+    if (!isChecked) {
+      nextIds = currentIds.filter((id) => id !== strId)
+    } else if (targetKey && !MULTI_ROLE_ALLOWED.has(targetKey)) {
+      if (currentIds.length > 0 && !(currentIds.length === 1 && currentIds[0] === strId)) {
+        blockedAttempt = true
+      }
+      nextIds = [strId]
     } else {
-      nextSet.delete(strId)
-    }
-
-    const nextIds = Array.from(nextSet)
-    const nextKeys = nextIds
-      .map((id) => {
-        const found = roles.find((r) => String(r.id) === String(id))
-        return roleKey(found?.name ?? found?.nama ?? found?.nama_role ?? '')
+      const hadNonAllowed = currentIds.some((id) => {
+        const found = roles.find((r) => String(r.id) === id)
+        const k = roleKey(found?.name ?? found?.nama ?? found?.nama_role ?? '')
+        return k && !MULTI_ROLE_ALLOWED.has(k)
       })
-      .filter(Boolean)
-
-    if (nextIds.length > 1 && nextKeys.some((k) => !MULTI_ROLE_ALLOWED.has(k))) {
-      setRoleSelectionError('Multi-role hanya diizinkan untuk kombinasi Super Admin dan Staf Akademik.')
-      return
+      if (hadNonAllowed) {
+        blockedAttempt = true
+      }
+      const keptAllowedIds = currentIds.filter((id) => {
+        const found = roles.find((r) => String(r.id) === id)
+        const k = roleKey(found?.name ?? found?.nama ?? found?.nama_role ?? '')
+        return MULTI_ROLE_ALLOWED.has(k)
+      })
+      nextIds = Array.from(new Set([...keptAllowedIds, strId]))
     }
 
     setRoleSelectionError('')
+    setMultiRoleNoticeVisible(blockedAttempt)
     setEditForm((prev) => ({
       ...prev,
       role_id: nextIds[0] || '',
@@ -662,10 +676,15 @@ export default function ManajemenRole() {
   }, [editForm.role_ids, editForm.role_id, roles])
 
   const hasSuperAdminSelected = selectedRoleKeys.includes('super_admin')
+  const hasInvalidMultiRole =
+    selectedRoleKeys.length > 1 && selectedRoleKeys.some((k) => !MULTI_ROLE_ALLOWED.has(k))
 
   const handleSaveUser = async () => {
     if (!selectedUserModal) return
-    if (!editForm.nama.trim()) return flash('error', 'Nama wajib diisi.')
+    if (!editForm.nama.trim()) {
+      setRoleSelectionError('Nama wajib diisi.')
+      return
+    }
 
     const finalIds = (
       Array.isArray(editForm.role_ids) && editForm.role_ids.length > 0
@@ -675,14 +694,28 @@ export default function ManajemenRole() {
         : []
     ).map((id) => Number(id))
 
-    if (finalIds.length === 0) return flash('error', 'Pilih minimal satu role pengguna.')
-
-    if (finalIds.length > 1 && selectedRoleKeys.some((k) => !MULTI_ROLE_ALLOWED.has(k))) {
-      const msg = 'Multi-role hanya diizinkan untuk kombinasi Super Admin dan Staf Akademik.'
-      setRoleSelectionError(msg)
-      return flash('error', msg)
+    if (finalIds.length === 0) {
+      setRoleSelectionError('Pilih minimal satu role pengguna.')
+      return
     }
 
+    if (hasInvalidMultiRole) {
+      setRoleSelectionError(MULTI_ROLE_WARNING)
+      return
+    }
+
+    const initialKeys = getRoleKeysForUser(selectedUserModal, roles)
+    const wasSuperAdmin = initialKeys.includes('super_admin')
+    const superAdminCount = users.filter((u) => getRoleKeysForUser(u, roles).includes('super_admin')).length
+    if (wasSuperAdmin && !hasSuperAdminSelected && superAdminCount <= 1) {
+      setRoleSelectionError(
+        'Super admin terakhir tidak dapat melepas role super admin. Tunjuk staf lain menjadi super admin terlebih dahulu.'
+      )
+      return
+    }
+
+    setRoleSelectionError('')
+    setMultiRoleNoticeVisible(false)
     setSaving(true)
     try {
       await updateUser(selectedUserModal.id, {
@@ -702,10 +735,11 @@ export default function ManajemenRole() {
 
       setSelectedUserModal(null)
       setRoleSelectionError('')
+      setMultiRoleNoticeVisible(false)
       flash('success', `Perubahan role untuk ${editForm.nama} berhasil disimpan.`)
       await loadAll()
     } catch (err) {
-      flash('error', errorMessage(err, 'Gagal menyimpan perubahan pengguna'))
+      setRoleSelectionError(errorMessage(err, 'Gagal menyimpan perubahan pengguna'))
     } finally {
       setSaving(false)
     }
@@ -1087,6 +1121,7 @@ export default function ManajemenRole() {
                 onClick={() => {
                   setSelectedUserModal(null)
                   setRoleSelectionError('')
+                  setMultiRoleNoticeVisible(false)
                 }}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
               >
@@ -1119,14 +1154,30 @@ export default function ManajemenRole() {
               <div>
                 <h4 className="text-xs font-bold text-slate-900">Role yang Dimiliki</h4>
                 <p className="text-[11px] text-slate-400">
-                  Centang role yang dimiliki. Multi-role hanya berlaku untuk kombinasi Super Admin dan Staf Akademik.
+                  Centang role yang dimiliki. Role tunggal otomatis menggantikan pilihan sebelumnya.
                 </p>
               </div>
 
-              {roleSelectionError && (
+              {roleSelectionError ? (
                 <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-700">
                   <AlertCircle size={15} className="shrink-0 mt-0.5" />
                   <span className="text-[11px] font-medium">{roleSelectionError}</span>
+                </div>
+              ) : (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border p-3 ${
+                    hasInvalidMultiRole || multiRoleNoticeVisible
+                      ? 'border-rose-200 bg-rose-50/90 text-rose-700'
+                      : 'border-amber-200 bg-amber-50/80 text-amber-900'
+                  }`}
+                >
+                  <AlertCircle
+                    size={15}
+                    className={`shrink-0 mt-0.5 ${
+                      hasInvalidMultiRole || multiRoleNoticeVisible ? 'text-rose-600' : 'text-amber-700'
+                    }`}
+                  />
+                  <span className="text-[11px] font-medium">{MULTI_ROLE_WARNING}</span>
                 </div>
               )}
 
@@ -1221,6 +1272,7 @@ export default function ManajemenRole() {
                   onClick={() => {
                     setSelectedUserModal(null)
                     setRoleSelectionError('')
+                    setMultiRoleNoticeVisible(false)
                   }}
                   className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
                 >

@@ -851,7 +851,9 @@ export default function FormPengajuanPage() {
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">
-                    Masa skorsing selesai • Siap diajukan kembali
+                    {submissionRaw?.is_post_suspension === true
+                      ? 'Masa skorsing selesai • Siap diajukan kembali'
+                      : 'Siap diajukan kembali di periode ini'}
                   </h4>
                   <p className="mt-0.5 text-xs text-slate-600">
                     Data dan dokumen lama tetap terisi. Centang Pakta Integritas lalu klik Ajukan

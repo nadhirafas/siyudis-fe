@@ -44,6 +44,7 @@ import {
   kirimDraftBeritaAcara,
   ajukanBeritaAcara,
   updateBeritaAcaraMeta,
+  skorsingBeritaAcara,
   previewBeritaAcara,
   exportBeritaAcara,
   resolveDocumentUrl,
@@ -121,11 +122,12 @@ function extractFieldErrors(err) {
 /* =========================================================
    HELPER STATUS & ATRIBUT MAHASISWA
 ========================================================= */
+// verified_akademik tidak termasuk: verifikasi cukup predikat, jadi kelengkapan atribut
+// mahasiswa terverifikasi dinilai dari isian penilaian (isDraftComplete)
 const ATRIBUT_LENGKAP_STATUSES = [
   'waiting_student_confirmation',
   'confirmed_by_student',
   'final_checked_akademik',
-  'verified_akademik',
 ]
 
 const SUBMITTED_BA_STATUSES = new Set([
@@ -1875,6 +1877,189 @@ function DraftPreviewModal({
 /* =========================================================
    KOMPONEN UTAMA BERITA ACARA
 ========================================================= */
+function toInputDateBa(d) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+// Tanggal dokumen BA + durasi; bulan tidak meluap (31 Januari + 1 bulan = 28 Februari), sama dengan server
+function hitungAkhirSkorsing(tanggalDokumen, durasi, satuan) {
+  const base = tanggalDokumen ? new Date(`${String(tanggalDokumen).slice(0, 10)}T00:00:00`) : new Date()
+  if (Number.isNaN(base.getTime())) return ''
+  const num = Math.max(1, Number(durasi) || 1)
+  const next = new Date(base.getTime())
+  if (satuan === 'hari') {
+    next.setDate(next.getDate() + num)
+  } else if (satuan === 'minggu') {
+    next.setDate(next.getDate() + num * 7)
+  } else {
+    const months = satuan === 'tahun' ? num * 12 : num
+    const day = next.getDate()
+    next.setDate(1)
+    next.setMonth(next.getMonth() + months)
+    const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()
+    next.setDate(Math.min(day, lastDay))
+  }
+  return toInputDateBa(next)
+}
+
+function SkorsingDraftModal({ rows, tanggalDokumen, busy, onClose, onConfirm }) {
+  const [durasi, setDurasi] = useState(4)
+  const [satuan, setSatuan] = useState('bulan')
+  const [tanggalBerakhir, setTanggalBerakhir] = useState(() => hitungAkhirSkorsing(tanggalDokumen, 4, 'bulan'))
+  const [manual, setManual] = useState(false)
+  const [alasan, setAlasan] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+  const minTanggal = tanggalDokumen ? String(tanggalDokumen).slice(0, 10) : undefined
+
+  const ubahDurasi = (val, unit) => {
+    const parsed = Math.max(1, Number(val) || 1)
+    setDurasi(parsed)
+    setSatuan(unit)
+    if (!manual) setTanggalBerakhir(hitungAkhirSkorsing(tanggalDokumen, parsed, unit))
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!alasan.trim()) return setErrorMsg('Keterangan / alasan skorsing wajib diisi.')
+    if (minTanggal && tanggalBerakhir && tanggalBerakhir < minTanggal) {
+      return setErrorMsg('Tanggal berakhir skorsing tidak boleh lebih awal dari tanggal dokumen.')
+    }
+    setErrorMsg('')
+    try {
+      await onConfirm({
+        durasi: Number(durasi) || 1,
+        satuan,
+        tanggal_berakhir: manual ? tanggalBerakhir || null : null,
+        alasan: alasan.trim(),
+      })
+    } catch (err) {
+      setErrorMsg(errorMessage(err, 'Gagal menyimpan skorsing'))
+    }
+  }
+
+  const fieldCls =
+    'h-[38px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[10.5px] text-[#1E293B] outline-none transition placeholder:text-[#94A3B8] focus:border-[#0A477F]'
+
+  return (
+    <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+      <form
+        onSubmit={handleSubmit}
+        className="relative w-full max-w-[460px] rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#0F172A]"
+        >
+          <X size={18} />
+        </button>
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FEE2E2] text-[#DC2626]">
+          <AlertTriangle size={22} />
+        </div>
+        <h3 className="mt-4 text-center text-[15px] font-bold text-[#0F172A]">
+          Tandai Skorsing &amp; Keluarkan dari Draf
+        </h3>
+        <p className="mt-1.5 text-center text-[10.5px] leading-relaxed text-[#64748B]">
+          Mahasiswa yang diskors dikeluarkan dari draf Berita Acara periode ini. Data pengajuannya
+          tetap tersimpan.
+        </p>
+
+        <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-[10.5px]">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-[#64748B]">
+            Mahasiswa Terpilih ({rows.length})
+          </p>
+          <ul className="mt-1.5 max-h-28 space-y-1 overflow-y-auto">
+            {rows.map((st) => {
+              const idInfo = getStudentDisplayIdentity(st)
+              return (
+                <li key={st.id} className="font-bold text-[#0F172A]">
+                  {idInfo.nama} <span className="font-normal text-[#64748B]">({idInfo.nim})</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+
+        <label className="mt-4 block text-[10.5px] font-bold text-[#334155]">
+          Durasi Skorsing <span className="text-[#DC2626]">*</span>
+        </label>
+        <div className="mt-1.5 flex gap-2">
+          <input
+            type="number"
+            min={1}
+            value={durasi}
+            onChange={(e) => ubahDurasi(e.target.value, satuan)}
+            className={fieldCls}
+          />
+          <select
+            value={satuan}
+            onChange={(e) => ubahDurasi(durasi, e.target.value)}
+            className={fieldCls}
+          >
+            <option value="hari">Hari</option>
+            <option value="minggu">Minggu</option>
+            <option value="bulan">Bulan</option>
+            <option value="tahun">Tahun</option>
+          </select>
+        </div>
+
+        <label className="mt-4 block text-[10.5px] font-bold text-[#334155]">
+          Tanggal Berakhir Skorsing (Otomatis / Opsional Edit)
+        </label>
+        <input
+          type="date"
+          min={minTanggal}
+          value={tanggalBerakhir}
+          onChange={(e) => {
+            setTanggalBerakhir(e.target.value)
+            setManual(true)
+          }}
+          className={`mt-1.5 ${fieldCls}`}
+        />
+        <p className="mt-1 text-[9.5px] text-[#64748B]">Dihitung dari tanggal dokumen Berita Acara + durasi.</p>
+
+        <label className="mt-4 block text-[10.5px] font-bold text-[#334155]">
+          Keterangan / Alasan Skorsing <span className="text-[#DC2626]">*</span>
+        </label>
+        <textarea
+          rows={3}
+          value={alasan}
+          onChange={(e) => setAlasan(e.target.value)}
+          placeholder="Tuliskan alasan atau catatan skorsing..."
+          className="mt-1.5 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[10.5px] text-[#1E293B] outline-none placeholder:text-[#94A3B8] focus:border-[#0A477F]"
+        />
+
+        {errorMsg && (
+          <p className="mt-3 flex items-start gap-1.5 text-[10.5px] font-medium text-[#B91C1C]">
+            <AlertCircle size={13} className="mt-0.5 shrink-0" /> {errorMsg}
+          </p>
+        )}
+
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-[36px] flex-1 rounded-xl border border-[#CBD5E1] bg-white text-[10.5px] font-bold text-[#475569] hover:bg-[#F1F5F9]"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] text-[10.5px] font-bold text-white hover:bg-[#B91C1C] disabled:opacity-60"
+          >
+            {busy ? <Loader2 size={12} className="animate-spin" /> : null}
+            Simpan &amp; Keluarkan dari Draf
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 export default function BeritaAcara() {
   const navigate = useNavigate()
   const profileRef = useRef(null)
@@ -1897,6 +2082,9 @@ export default function BeritaAcara() {
   const [pickedEventId, setPickedEventId] = useState('')
   const [isConfigSaved, setIsConfigSaved] = useState(false)
   const [savingConfig, setSavingConfig] = useState(false)
+  const [skorsingPilihan, setSkorsingPilihan] = useState(() => new Set())
+  const [skorsingOpen, setSkorsingOpen] = useState(false)
+  const [skorsingBusy, setSkorsingBusy] = useState(false)
 
   const [localDrafts, setLocalDrafts] = useState(() => readJsonStorage(DRAFTS_STORAGE_KEY, {}))
   const [submittedBaMap, setSubmittedBaMap] = useState(() =>
@@ -2200,6 +2388,37 @@ export default function BeritaAcara() {
       ),
     [enrichedPengajuan, selectedProdiId, effectiveEventId]
   )
+
+  // Skorsing hanya bisa dipilih saat BA prodi ini dikembalikan Kaprodi, Manit, atau Kadep
+  const isBaDikembalikan = returnedBaList.length > 0
+  const skorsingRows = isBaDikembalikan
+    ? prodiStudents.filter((p) => skorsingPilihan.has(String(p.id)))
+    : []
+
+  const toggleSkorsing = (id) => {
+    setSkorsingPilihan((prev) => {
+      const next = new Set(prev)
+      if (next.has(String(id))) next.delete(String(id))
+      else next.add(String(id))
+      return next
+    })
+  }
+
+  const handleSkorsing = async (body) => {
+    setSkorsingBusy(true)
+    try {
+      const res = await skorsingBeritaAcara(activeBaId, {
+        ...body,
+        pengajuan_ids: skorsingRows.map((p) => Number(p.id)),
+      })
+      setSkorsingOpen(false)
+      setSkorsingPilihan(new Set())
+      await loadAll()
+      flash('success', res?.message || 'Mahasiswa dikeluarkan dari draf Berita Acara karena skorsing.')
+    } finally {
+      setSkorsingBusy(false)
+    }
+  }
 
   const baGroups = useMemo(() => {
     const map = new Map()
@@ -2570,16 +2789,16 @@ export default function BeritaAcara() {
     }
   }
 
-  const openActiveDraftPreview = () => {
+  const openActiveDraftPreview = async () => {
     const formattedDate = tanggalSurat
       ? formatDate(tanggalSurat)
       : formatDate(new Date().toISOString().slice(0, 10))
 
     setPreview({
-      baId: null,
+      baId: activeBaId || null,
       title: `Dokumen Draft Berita Acara Yudisium • ${effectiveEvent?.nama_event || 'Periode Aktif'}`,
       html: '',
-      loading: false,
+      loading: Boolean(activeBaId),
       error: '',
       draftDocData: {
         prodiNama: selectedProdi?.nama || '-',
@@ -2599,6 +2818,15 @@ export default function BeritaAcara() {
         }),
       },
     })
+
+    // Dokumen resmi dari server (template BA prodi); data tabel di atas hanya cadangan kalau gagal dimuat
+    if (!activeBaId) return
+    try {
+      const data = await previewBeritaAcara(activeBaId)
+      setPreview((prev) => ({ ...prev, html: data?.html || '', loading: false }))
+    } catch {
+      setPreview((prev) => ({ ...prev, html: '', loading: false }))
+    }
   }
 
   const handleDownload = async (baId) => {
@@ -2982,6 +3210,7 @@ export default function BeritaAcara() {
                 </div>
               )}
 
+              <div className="flex flex-wrap items-start justify-between gap-3">
               <h3 className="text-[13.5px] font-bold text-[#0F172A]">
                 {activeTab === 'active' ? (
                   <>
@@ -2998,6 +3227,23 @@ export default function BeritaAcara() {
                   'Histori Berita Acara Yudisium'
                 )}
               </h3>
+              {activeTab === 'active' && isBaDikembalikan && (
+                <button
+                  type="button"
+                  disabled={!isConfigSaved || skorsingRows.length === 0 || !activeBaId}
+                  onClick={() => setSkorsingOpen(true)}
+                  className="flex h-[34px] items-center justify-center rounded-xl bg-[#DC2626] px-4 text-[10.5px] font-bold text-white transition hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Tandai Skorsing &amp; Keluarkan dari Draf ( {skorsingRows.length} )
+                </button>
+              )}
+              </div>
+              {activeTab === 'active' && isBaDikembalikan && (
+                <p className="mt-0.5 text-[10.5px] leading-relaxed text-[#64748B]">
+                  Centang kotak di sebelah nomor apabila mahasiswa perlu dikeluarkan dari draf karena
+                  status skorsing.
+                </p>
+              )}
               {activeTab === 'history' && (
                 <p className="mt-0.5 text-[10.5px] leading-relaxed text-[#64748B]">
                   Berita acara yudisium yang sudah dikirim ke Kaprodi tampil di sini. Mahasiswa di
@@ -3144,6 +3390,7 @@ export default function BeritaAcara() {
                 <table className="w-full min-w-[700px] border-collapse">
                   <thead>
                     <tr className="border-y border-[#E2E8F0] bg-[#F8FAFC]">
+                      {activeTab === 'active' && isBaDikembalikan && <th className={thCls}>PILIH</th>}
                       <th className={thCls}>NO</th>
                       <th className={thCls}>MAHASISWA</th>
                       <th className={thCls}>PREDIKAT KELULUSAN</th>
@@ -3171,6 +3418,17 @@ export default function BeritaAcara() {
 
                       return (
                         <tr key={st.id} className="hover:bg-[#F8FAFC]">
+                          {activeTab === 'active' && isBaDikembalikan && (
+                            <td className="whitespace-nowrap px-4 py-3 sm:px-5">
+                              <input
+                                type="checkbox"
+                                checked={skorsingPilihan.has(String(st.id))}
+                                onChange={() => toggleSkorsing(st.id)}
+                                aria-label={`Pilih ${idInfo.nama} untuk skorsing`}
+                                className="h-3.5 w-3.5 cursor-pointer accent-[#DC2626]"
+                              />
+                            </td>
+                          )}
                           <td className="whitespace-nowrap px-4 py-3 text-[10.5px] text-[#64748B] sm:px-5">
                             {String((safePage - 1) * PAGE_SIZE + idx + 1).padStart(2, '0')}
                           </td>
@@ -3319,6 +3577,16 @@ export default function BeritaAcara() {
           onClose={() => setEditingStudent(null)}
           onSave={handleSaveStudentDraft}
           onOpenDocument={handleOpenDocument}
+        />
+      )}
+
+      {skorsingOpen && (
+        <SkorsingDraftModal
+          rows={skorsingRows}
+          tanggalDokumen={tanggalSurat}
+          busy={skorsingBusy}
+          onClose={() => setSkorsingOpen(false)}
+          onConfirm={handleSkorsing}
         />
       )}
 

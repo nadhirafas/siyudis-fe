@@ -489,7 +489,10 @@ export default function TrackingPengajuanPage() {
     },
   ]
 
-  const suspendedStepNum = isSuspended ? activeStep || 6 : null
+  // Tahap tempat mahasiswa diskors mengikuti tracker server (tahap 3, dikeluarkan dari draf BA)
+  const suspendedStepNum = isSuspended
+    ? Number(pengajuan?.raw?.tracker?.tahap_aktif) || activeStep || 6
+    : null
 
   const studentName =
     pengajuan?.raw?.mahasiswa?.nama ||
@@ -881,7 +884,7 @@ export default function TrackingPengajuanPage() {
                   !isStepSuspended &&
                   !isStepDeferred &&
                   !isFinalPublishedStep &&
-                  stepNum < activeStep
+                  stepNum < (isSuspended ? suspendedStepNum : activeStep)
                 const isActive =
                   !isSuspended && !isFinalPublishedStep && stepNum === activeStep && !isCompleted
 
@@ -990,7 +993,7 @@ export default function TrackingPengajuanPage() {
                       !isStepSuspended &&
                       !isStepDeferred &&
                       !isFinalPublishedStep &&
-                      stepNum < activeStep
+                      stepNum < (isSuspended ? suspendedStepNum : activeStep)
                     const isActive =
                       !isSuspended && !isFinalPublishedStep && stepNum === activeStep && !isCompleted
 
