@@ -74,11 +74,6 @@ export function parseFieldOptions(rawOptions) {
           return parseFieldOptions(parsed)
         }
       } catch {
-        return trimmed
-          .split(/[\n,|]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .map((s) => ({ value: s, label: s }))
       }
     }
     return trimmed
@@ -133,7 +128,8 @@ export function isEventOpen(event, now = Date.now()) {
   return true
 }
 
-const looksLikeField = (x) => x && typeof x === 'object' && ('field_name' in x || 'data_type' in x)
+const looksLikeField = (x) =>
+  Boolean(x && typeof x === 'object' && ('field_name' in x || 'data_type' in x))
 
 export function findFieldArray(node, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 7) return null
@@ -167,12 +163,14 @@ export const cleanNim = (v) => (/\d/.test(String(v ?? '')) ? String(v).trim() : 
 export function parseAngkatanColumn(rawAngkatan) {
   if (!rawAngkatan) return []
   if (Array.isArray(rawAngkatan)) {
-    return rawAngkatan.map((item) => String(item)).filter(Boolean)
+    return rawAngkatan.map((item) => String(item).trim()).filter(Boolean)
   }
   if (typeof rawAngkatan === 'string') {
     try {
       const parsed = JSON.parse(rawAngkatan)
-      if (Array.isArray(parsed)) return parsed.map((item) => String(item)).filter(Boolean)
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item).trim()).filter(Boolean)
+      }
     } catch {
       return rawAngkatan
         .split(',')
@@ -181,7 +179,7 @@ export function parseAngkatanColumn(rawAngkatan) {
     }
   }
   if (typeof rawAngkatan === 'object') {
-    return Object.keys(rawAngkatan).filter(Boolean)
+    return Object.keys(rawAngkatan).map((k) => k.trim()).filter(Boolean)
   }
   return []
 }
@@ -226,7 +224,9 @@ function extractRawFieldBadges(f = {}) {
       text.split('|').forEach((part) => pushItem(part))
       return
     }
-    if (!list.includes(text)) list.push(text)
+    if (!list.some((item) => item.toLowerCase() === text.toLowerCase())) {
+      list.push(text)
+    }
   }
 
   candidates.forEach(pushItem)
@@ -277,14 +277,17 @@ export function resolveEffectiveConditionalRulesForStudent(field, prodiList = []
   const group = isFileType(type) ? 'Dokumen Persyaratan' : 'Identitas Diri'
   const fieldName = String(field?.name ?? field?.field_name ?? '').trim()
   const storageKey = `${group}::${fieldName.toLowerCase()}`
+  const idKey = String(field?.id ?? '')
 
-  if (
-    Object.prototype.hasOwnProperty.call(savedMap, storageKey) ||
-    Object.prototype.hasOwnProperty.call(savedMap, String(field?.id ?? ''))
-  ) {
-    const rawSaved = Object.prototype.hasOwnProperty.call(savedMap, storageKey)
-      ? savedMap[storageKey]
-      : savedMap[String(field?.id ?? '')]
+  const hasSavedKey =
+    (fieldName && Object.prototype.hasOwnProperty.call(savedMap, storageKey)) ||
+    (idKey && Object.prototype.hasOwnProperty.call(savedMap, idKey))
+
+  if (hasSavedKey) {
+    const rawSaved =
+      fieldName && Object.prototype.hasOwnProperty.call(savedMap, storageKey)
+        ? savedMap[storageKey]
+        : savedMap[idKey]
     return Array.isArray(rawSaved)
       ? rawSaved.map((r) => ({
           operator: r.operator === '!=' || r.operator === '≠' ? '≠' : '=',
@@ -344,8 +347,7 @@ export function evaluateFieldRequiredForProdi(field, selectedProdi, prodiList = 
   const rules = resolveEffectiveConditionalRulesForStudent(field, prodiList).filter(
     (r) => r && r.prodiId
   )
-  if (!rules.length) return Boolean(field?.required)
-  if (!selectedProdi) return Boolean(field?.required)
+  if (!rules.length || !selectedProdi) return Boolean(field?.required)
 
   const prodiObj =
     typeof selectedProdi === 'object' ? selectedProdi : { nama: String(selectedProdi) }
@@ -412,11 +414,7 @@ export function buildFieldStatusBadgesForStudent(field, prodiList = []) {
 
       if (wajibRules.length > 0 && opsionalRules.length >= 2) {
         wajibRules.forEach((r) => {
-          pushUniqueBadge(
-            badges,
-            `Wajib ${getProdiBadgeCode(r.prodiId, prodiList)}`,
-            'amber'
-          )
+          pushUniqueBadge(badges, `Wajib ${getProdiBadgeCode(r.prodiId, prodiList)}`, 'amber')
         })
         pushUniqueBadge(badges, 'Prodi Lain Opsional', 'slate')
         return badges
@@ -424,11 +422,7 @@ export function buildFieldStatusBadgesForStudent(field, prodiList = []) {
 
       if (opsionalRules.length > 0 && wajibRules.length >= 2) {
         opsionalRules.forEach((r) => {
-          pushUniqueBadge(
-            badges,
-            `Opsional ${getProdiBadgeCode(r.prodiId, prodiList)}`,
-            'slate'
-          )
+          pushUniqueBadge(badges, `Opsional ${getProdiBadgeCode(r.prodiId, prodiList)}`, 'slate')
         })
         pushUniqueBadge(badges, 'Prodi Lain Wajib', 'amber')
         return badges
@@ -645,9 +639,22 @@ function extractRevisionNote(d = {}) {
   return ''
 }
 
+function parseBoolOrNull(val) {
+  if (val === undefined || val === null) return null
+  if (typeof val === 'boolean') return val
+  if (typeof val === 'number') return val !== 0
+  const s = String(val).trim().toLowerCase()
+  if (s === 'true' || s === '1' || s === 'ya') return true
+  if (s === 'false' || s === '0' || s === 'tidak') return false
+  return null
+}
+
 export function normalizeMyPengajuan(data) {
-  const d = data && typeof data === 'object' ? data.pengajuan ?? data : null
-  if (!d || (d.id === undefined && d.pengajuan_id === undefined && !d.status)) return null
+  const root = data && typeof data === 'object' ? data : null
+  const d = root && typeof root.pengajuan === 'object' ? root.pengajuan : root
+  if (!d || (d.id === undefined && d.pengajuan_id === undefined && !d.status && root?.bisa_mengajukan === undefined)) {
+    return null
+  }
 
   const rawValues = d.field_values ?? []
   const list = Array.isArray(rawValues)
@@ -659,7 +666,11 @@ export function normalizeMyPengajuan(data) {
     const upload = it.upload ?? {}
     const rawVal = it.value ?? ''
     const rawFileUrl =
-      it.file_url ?? it.url ?? upload.file_url ?? upload.url ?? (typeof rawVal === 'string' ? rawVal : '')
+      it.file_url ??
+      it.url ??
+      upload.file_url ??
+      upload.url ??
+      (typeof rawVal === 'string' ? rawVal : '')
     const recordId = it.id ?? it.field_value_id ?? null
 
     return {
@@ -692,10 +703,17 @@ export function normalizeMyPengajuan(data) {
   const rawTracker = d.tracker && typeof d.tracker === 'object' ? d.tracker : null
   const trackerStep = Number(rawTracker?.tahap_aktif ?? rawTracker?.current_step ?? 0)
 
+  const bisaMengajukan = parseBoolOrNull(root?.bisa_mengajukan ?? d.bisa_mengajukan)
+  const isSkorsingFlag = parseBoolOrNull(
+    root?.is_skorsing ?? d.is_skorsing ?? d.is_suspended ?? d.data_berita_acara?.is_skorsing
+  )
+
   return {
     raw: d,
     id: d.pengajuan_id ?? d.id ?? null,
     status: d.status ?? '',
+    bisaMengajukan,
+    isSkorsing: isSkorsingFlag,
     eventId: d.yudisium_event_id ?? d.event_id ?? d.yudisium_event?.id ?? null,
     event: normalizeEvent(d.yudisium_event ?? d.event),
     submittedAt: d.submitted_at ?? d.created_at ?? null,
@@ -727,23 +745,46 @@ export function getSuspensionInfo(user = null, pengajuan = null) {
   const raw = pengajuan?.raw ?? pengajuan ?? {}
   const u = user ?? {}
   const baData = raw?.data_berita_acara ?? pengajuan?.dataBeritaAcara ?? {}
+  const statusStr = String(pengajuan?.status ?? raw?.status ?? '').toLowerCase()
 
-  const isSuspended = Boolean(
-    u?.is_active === false ||
-      u?.is_active === 0 ||
-      raw?.is_suspended === true ||
-      raw?.is_skorsing === true ||
-      baData?.is_skorsing === true
+  const explicitSkorsing = parseBoolOrNull(
+    pengajuan?.isSkorsing ??
+      raw?.is_skorsing ??
+      raw?.is_suspended ??
+      baData?.is_skorsing
   )
-
-  const hasSubmission = Boolean(
-    pengajuan && (pengajuan.id || raw.id || pengajuan.status)
+  const isPostSuspension = Boolean(
+    raw?.is_post_suspension === true ||
+      raw?.ex_suspended === true ||
+      statusStr === 'ready_resubmit' ||
+      pengajuan?.bisaMengajukan === true
   )
 
   const endDate = raw?.skorsing_selesai_at ?? u?.skorsing_selesai_at ?? null
+  const endDateMs = endDate ? new Date(endDate).getTime() : null
+  const suspensionExpired =
+    Number.isFinite(endDateMs) && endDateMs > 0 ? endDateMs < Date.now() : false
+
+  const isSuspended =
+    explicitSkorsing !== null
+      ? explicitSkorsing && !isPostSuspension
+      : (statusStr === 'skorsing' ||
+          statusStr === 'suspended' ||
+          statusStr === 'ditangguhkan' ||
+          u?.is_active === false ||
+          u?.is_active === 0) &&
+        !isPostSuspension &&
+        !suspensionExpired
+
+  const hasSubmission = Boolean(pengajuan && (pengajuan.id || raw.id || pengajuan.status))
+  const canReapply = Boolean(
+    !isSuspended && (pengajuan?.bisaMengajukan === true || isPostSuspension || suspensionExpired)
+  )
 
   return {
     isSuspended,
+    canReapply,
+    isPostSuspension,
     hasSubmission,
     endDate,
     endDateFormatted: formatSuspensionDate(endDate),
@@ -901,11 +942,7 @@ export function buildYudisiumStatus(p) {
 export function trackingState(p, user = null) {
   const susp = getSuspensionInfo(user, p)
   if (susp.isSuspended) {
-    return {
-      step: 0,
-      mode: 'skorsing',
-      canEdit: false,
-    }
+    return { step: 0, mode: 'skorsing', canEdit: false }
   }
   if (!p) return { step: 0, mode: 'normal', canEdit: false }
 
@@ -1010,7 +1047,7 @@ const esc = (v) =>
     .replace(/"/g, '&quot;')
 
 export function buildRekapHtml(rekap, identity = {}) {
-  const payload = rekap?.data && typeof rekap.data === 'object' ? rekap.data : rekap
+  const payload = rekap?.data && typeof rekap.data === 'object' ? rekap.data : rekap || {}
   const mhs = Array.isArray(payload?.mahasiswa)
     ? payload.mahasiswa.find(
         (m) =>

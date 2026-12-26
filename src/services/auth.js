@@ -1,4 +1,6 @@
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+import { resetUnauthorizedRedirectFlag } from './api'
+
+export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const MULTI_ROLE_ALLOWED = new Set(['super_admin', 'staf_akademik'])
 
 const USER_STORAGE_KEY = 'siyudis_user'
@@ -17,7 +19,6 @@ function safeSetItem(key, value) {
   try {
     sessionStorage.setItem(key, value)
   } catch {
-    // Abaikan jika storage penuh atau diblokir
   }
 }
 
@@ -33,13 +34,9 @@ function safeRemoveItem(key) {
   try {
     sessionStorage.removeItem(key)
   } catch {
-    // Abaikan jika storage diblokir
   }
 }
 
-// =========================================================
-// GOOGLE LOGIN
-// =========================================================
 export async function loginWithGoogle() {
   const response = await fetch(`${API_URL}/auth/google/redirect`, {
     method: 'GET',
@@ -61,9 +58,6 @@ export async function loginWithGoogle() {
   window.location.href = data.url
 }
 
-// =========================================================
-// USER & TOKEN (sessionStorage)
-// =========================================================
 export function saveUser(user) {
   if (!user || typeof user !== 'object') return
   safeSetItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -86,7 +80,8 @@ export function clearUser() {
 
 export function saveToken(token) {
   if (!token) return
-  safeSetItem(TOKEN_STORAGE_KEY, String(token))
+  safeSetItem(TOKEN_STORAGE_KEY, String(token).trim().replace(/^Bearer\s+/i, ''))
+  resetUnauthorizedRedirectFlag()
 }
 
 export function getToken() {
@@ -100,6 +95,7 @@ export function clearToken() {
 export function clearSession() {
   clearToken()
   clearUser()
+  resetUnauthorizedRedirectFlag()
 }
 
 export function updateUser(updatedUserData) {
@@ -109,7 +105,6 @@ export function updateUser(updatedUserData) {
   return newUser
 }
 
-// Memuat ulang profil & roles terbaru dari GET /api/me (dipakai saat role akun sendiri berubah)
 export async function refreshMe() {
   const token = getToken()
   if (!token) return null
@@ -140,9 +135,6 @@ export async function refreshMe() {
   return getUser()
 }
 
-// =========================================================
-// ROLE HELPERS (MULTI-ROLE: SUPER ADMIN + STAF AKADEMIK)
-// =========================================================
 export function roleCategory(name = '') {
   const r = String(name).toLowerCase().replace(/[_-]+/g, ' ').trim()
   if (!r) return null
@@ -157,7 +149,6 @@ export function roleCategory(name = '') {
   return null
 }
 
-// Mengambil semua role milik user berdasarkan array `roles` dari BE (fallback ke `role` jika belum ada `roles`)
 export function getUserRoles(user) {
   if (!user) return []
   const rawList = []
@@ -190,7 +181,6 @@ export function getUserRoles(user) {
 
   const unique = [...new Set(categories)]
 
-  // Pengaman: multi-role hanya diizinkan untuk kombinasi super_admin dan staf_akademik
   if (unique.length > 1 && unique.some((c) => !MULTI_ROLE_ALLOWED.has(c))) {
     return unique.slice(0, 1)
   }
@@ -223,7 +213,15 @@ export function isSuperAdmin(user) {
 }
 
 export function isStafAkademik(user) {
-  return hasRole(user, 'staf_akademik') || hasRole(user, 'super_admin')
+  return hasRole(user, 'staf_akademik')
+}
+
+export function hasMultiRoleAdmin(user) {
+  return hasRole(user, 'super_admin') && hasRole(user, 'staf_akademik')
+}
+
+export function canAccessAdminArea(user) {
+  return isStafAkademik(user)
 }
 
 export function isKaprodi(user) {
@@ -238,10 +236,12 @@ export function isManit(user) {
   return hasRole(user, 'manit')
 }
 
-// Halaman awal setelah login, sesuai area kerja role
 export function homePathFor(user) {
   const roles = getUserRoles(user)
-  if (roles.includes('super_admin')) return DASHBOARD_BY_CATEGORY.super_admin
+  if (roles.includes('super_admin') && roles.includes('staf_akademik')) {
+    return DASHBOARD_BY_CATEGORY.staf_akademik
+  }
+  if (roles.includes('super_admin')) return '/super-admin/management-role'
   if (roles.includes('staf_akademik')) return DASHBOARD_BY_CATEGORY.staf_akademik
   if (roles.length > 0 && DASHBOARD_BY_CATEGORY[roles[0]]) {
     return DASHBOARD_BY_CATEGORY[roles[0]]
@@ -249,9 +249,6 @@ export function homePathFor(user) {
   return DASHBOARD_BY_CATEGORY[roleCategory(getRoleName(user))] || '/dashboard'
 }
 
-// =========================================================
-// LOGOUT
-// =========================================================
 export async function logout() {
   const token = getToken()
   try {
@@ -265,7 +262,6 @@ export async function logout() {
       })
     }
   } catch {
-    // tetap lanjut bersihkan session lokal
   } finally {
     clearSession()
   }

@@ -1790,7 +1790,8 @@ function PeriodSection({ events, forms, onReload }) {
         text: 'Semua field periode wajib diisi sebelum membuka periode.',
       })
     }
-    if (!buildBody(true).form_id) {
+    const payload = buildBody(true)
+    if (!payload.form_id) {
       return setNotice({
         type: 'error',
         text: 'Belum ada form pengajuan. Minta Super Admin menambahkan field di menu Form Pengajuan terlebih dahulu.',
@@ -1799,14 +1800,17 @@ function PeriodSection({ events, forms, onReload }) {
     setBusy(true)
     setNotice(null)
     try {
-      if (!current) {
-        await createEvent(buildBody(true))
+      if (isClosed && current?.id) {
+        await updateEvent(current.id, payload)
+        await onReload()
+        setDraft(null)
+        setNotice({ type: 'success', text: 'Periode yudisium berhasil dibuka kembali.' })
       } else {
-        await updateEvent(current.id, buildBody(true))
+        await createEvent(payload)
+        await onReload()
+        setDraft(null)
+        setNotice({ type: 'success', text: 'Periode yudisium baru berhasil dibuka.' })
       }
-      await onReload()
-      setDraft(null)
-      setNotice({ type: 'success', text: 'Periode yudisium berhasil dibuka.' })
     } catch (err) {
       setNotice({ type: 'error', text: errorMessage(err, 'Gagal membuka periode') })
     } finally {

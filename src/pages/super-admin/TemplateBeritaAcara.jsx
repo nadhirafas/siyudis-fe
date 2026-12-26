@@ -92,14 +92,14 @@ function readTemplateMetaMap() {
 function writeTemplateMeta(prodiId, meta) {
   try {
     const map = readTemplateMetaMap()
+    const key = String(prodiId)
     if (!meta) {
-      delete map[String(prodiId)]
+      delete map[key]
     } else {
-      map[String(prodiId)] = { ...map[String(prodiId)], ...meta }
+      map[key] = { ...map[key], ...meta }
     }
     localStorage.setItem(TEMPLATE_META_STORAGE_KEY, JSON.stringify(map))
   } catch {
-    // ignore storage errors
   }
 }
 
@@ -130,7 +130,7 @@ function getAuthToken() {
     localStorage.getItem('token'),
     localStorage.getItem('auth_token'),
     localStorage.getItem('access_token'),
-    localStorage.getItem('api_token'),
+    localStorage.getItem('api_token')
   ]
 
   for (const raw of directCandidates) {
@@ -171,7 +171,7 @@ async function apiRequest(method, path, body = null) {
   const res = await fetch(`${API_BASE}${cleanPath}`, {
     method,
     headers,
-    body: body !== null ? JSON.stringify(body) : undefined,
+    body: body !== null ? JSON.stringify(body) : undefined
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -425,7 +425,17 @@ function TemplateBeritaAcaraContent() {
             const res = await apiRequest('GET', `/admin/program-studi/${prodi.id}/berita-acara-template`)
             const root = res?.data ?? {}
             const payload = root?.data ?? root ?? {}
-            const sources = [payload, payload?.template_meta, payload?.meta, payload?.pivot, root, root?.meta]
+            const nestedTemplateObj =
+              payload?.template && typeof payload.template === 'object' ? payload.template : null
+            const sources = [
+              payload,
+              nestedTemplateObj,
+              payload?.template_meta,
+              payload?.meta,
+              payload?.pivot,
+              root,
+              root?.meta
+            ]
 
             const allowedRaw = payload?.allowed_placeholders ?? FALLBACK_PLACEHOLDERS
             const allowed =
@@ -433,30 +443,54 @@ function TemplateBeritaAcaraContent() {
                 ? allowedRaw.map(stripBraces).filter(Boolean)
                 : FALLBACK_PLACEHOLDERS
 
-            const rawTemplate = payload?.template ?? payload?.berita_acara_template ?? null
+            const rawTemplate =
+              typeof payload?.template === 'string'
+                ? payload.template
+                : typeof payload?.berita_acara_template === 'string'
+                  ? payload.berita_acara_template
+                  : typeof nestedTemplateObj?.content === 'string'
+                    ? nestedTemplateObj.content
+                    : null
+
+            const serverFileName = extractFirstString(sources, [
+              'file_name',
+              'nama_file',
+              'template_file_name',
+              'original_name',
+              'filename'
+            ])
+            const serverUpdatedAt = extractFirstString(sources, [
+              'updated_at',
+              'diunggah_pada',
+              'uploaded_at',
+              'template_updated_at',
+              'last_uploaded_at',
+              'tanggal_update',
+              'created_at'
+            ])
+
             const savedMeta = savedMetaMap[String(prodi.id)] || {}
+            const hasActiveTemplate = Boolean(rawTemplate && rawTemplate.trim())
 
-            const fileName =
-              extractFirstString(sources, ['file_name', 'nama_file', 'template_file_name', 'original_name', 'filename']) ||
-              savedMeta.fileName ||
-              null
+            if (hasActiveTemplate && (serverFileName || serverUpdatedAt)) {
+              writeTemplateMeta(prodi.id, {
+                fileName: serverFileName || savedMeta.fileName || null,
+                updatedAt: serverUpdatedAt || savedMeta.updatedAt || null
+              })
+            } else if (!hasActiveTemplate) {
+              writeTemplateMeta(prodi.id, null)
+            }
 
-            const updatedAt =
-              extractFirstString(sources, [
-                'updated_at',
-                'diunggah_pada',
-                'uploaded_at',
-                'template_updated_at',
-                'last_uploaded_at',
-                'tanggal_update',
-                'created_at',
-              ]) ||
-              savedMeta.updatedAt ||
-              null
+            const fileName = hasActiveTemplate
+              ? serverFileName || savedMeta.fileName || null
+              : null
+            const updatedAt = hasActiveTemplate
+              ? serverUpdatedAt || savedMeta.updatedAt || null
+              : null
 
             return {
               prodi,
-              template: typeof rawTemplate === 'string' ? rawTemplate : null,
+              template: rawTemplate,
               fileName,
               updatedAt,
               statusTemplate: payload?.status_template ?? null,
@@ -627,19 +661,33 @@ function TemplateBeritaAcaraContent() {
       const res = await apiRequest(
         'PUT',
         `/admin/program-studi/${editItem.prodi.id}/berita-acara-template`,
-        { template: draft }
+        { template: draft, file_name: targetFileName }
       )
 
       const resRoot = res?.data ?? {}
       const resPayload = resRoot?.data ?? resRoot ?? {}
-      const serverUpdatedAt = extractFirstString(
-        [resPayload, resPayload?.template_meta, resPayload?.meta, resRoot],
-        ['updated_at', 'diunggah_pada', 'uploaded_at', 'tanggal_update', 'created_at']
-      )
+      const nestedResTemplate =
+        resPayload?.template && typeof resPayload.template === 'object' ? resPayload.template : null
+      const resSources = [resPayload, nestedResTemplate, resPayload?.template_meta, resPayload?.meta, resRoot]
+
+      const serverFileName = extractFirstString(resSources, [
+        'file_name',
+        'nama_file',
+        'template_file_name',
+        'original_name',
+        'filename'
+      ])
+      const serverUpdatedAt = extractFirstString(resSources, [
+        'updated_at',
+        'diunggah_pada',
+        'uploaded_at',
+        'tanggal_update',
+        'created_at'
+      ])
 
       writeTemplateMeta(editItem.prodi.id, {
-        fileName: targetFileName,
-        updatedAt: serverUpdatedAt || uploadedAtIso,
+        fileName: serverFileName || targetFileName,
+        updatedAt: serverUpdatedAt || uploadedAtIso
       })
 
       await loadAll()
@@ -1061,7 +1109,7 @@ function TemplateBeritaAcaraContent() {
             )}
 
             <p className="text-[10px] text-slate-400">
-              Hanya file berekstensi .docx yang dapat dimuat, hanya placeholder dari daftar di atas yang diizinkan, dan tag {'<script>'} ditolak. Pratinjau memakai data contoh; hasil akhir mengikuti data berita acara sebenarnya.
+              Hanya file berekstensi .docx yang dapat dimuat, hanya placeholder dari daftar di atas yang diizinkan, dan tag &lt;script&gt; ditolak. Pratinjau memakai data contoh; hasil akhir mengikuti data berita acara sebenarnya.
             </p>
 
             <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">

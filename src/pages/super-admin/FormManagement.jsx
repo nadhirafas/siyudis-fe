@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   Info,
   ChevronDown,
-  ChevronUp,
   Loader2,
   UserRound,
   LogOut,
@@ -900,19 +899,6 @@ export default function SuperAdminFormManagement() {
     }
   }
 
-  const handleMove = async (field, direction) => {
-    const list = field.group === GROUPS.IDENTITAS ? identityFields : documentFields
-    const idx = list.findIndex((f) => f.id === field.id)
-    const targetIdx = idx + direction
-    if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return
-
-    const reordered = [...list]
-    const [moved] = reordered.splice(idx, 1)
-    reordered.splice(targetIdx, 0, moved)
-
-    await persistGroupOrder(field.group, reordered, field.name)
-  }
-
   const handleDropOnField = async (targetField) => {
     if (!draggedFieldId || draggedFieldId === targetField.id) {
       setDraggedFieldId(null)
@@ -1427,34 +1413,12 @@ export default function SuperAdminFormManagement() {
         } ${isDragging ? 'opacity-50' : field.visible ? '' : 'opacity-60'}`}
       >
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex items-center gap-1">
-            <span
-              title="Seret untuk mengurutkan"
-              className="cursor-grab text-[#94A3B8] hover:text-slate-600 active:cursor-grabbing"
-            >
-              <GripVertical size={16} />
-            </span>
-            <div className="flex flex-col">
-              <button
-                type="button"
-                title="Geser ke atas"
-                disabled={idx === 0 || saving}
-                onClick={() => handleMove(field, -1)}
-                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-[#0B3A68] disabled:cursor-not-allowed disabled:opacity-25"
-              >
-                <ChevronUp size={13} />
-              </button>
-              <button
-                type="button"
-                title="Geser ke bawah"
-                disabled={idx === list.length - 1 || saving}
-                onClick={() => handleMove(field, 1)}
-                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-[#0B3A68] disabled:cursor-not-allowed disabled:opacity-25"
-              >
-                <ChevronDown size={13} />
-              </button>
-            </div>
-          </div>
+          <span
+            title="Seret untuk mengurutkan"
+            className="cursor-grab text-[#94A3B8] hover:text-slate-600 active:cursor-grabbing"
+          >
+            <GripVertical size={16} />
+          </span>
 
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[11px] font-bold text-[#475569]">
             {padded ? String(idx + 1).padStart(2, '0') : idx + 1}

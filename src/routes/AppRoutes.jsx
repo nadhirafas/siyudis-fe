@@ -1,6 +1,7 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 
 import ProtectedRoute from '../components/ProtectedRoute'
+import { canAccessAdminArea, getUser, isSuperAdmin } from '../services/auth'
 
 import LoginPage from '../pages/auth/LoginPage'
 import AuthCallback from '../pages/auth/AuthCallback'
@@ -33,6 +34,31 @@ import KadepBeritaAcaraPage from '../pages/kadep/KadepBeritaAcaraPage'
 import ManitBeritaAcaraPage from '../pages/manit/ManitBeritaAcaraPage'
 
 const BYPASS_AUTH_FOR_PREVIEW = false
+
+function MultiRoleGate({ featureName, children }) {
+  const location = useLocation()
+  const user = getUser()
+
+  if (canAccessAdminArea(user)) {
+    return children
+  }
+
+  if (isSuperAdmin(user)) {
+    return (
+      <Navigate
+        to="/super-admin/management-role"
+        replace
+        state={{
+          multiRoleNotice: true,
+          featureName,
+          blockedPath: location.pathname,
+        }}
+      />
+    )
+  }
+
+  return <Navigate to="/dashboard" replace />
+}
 
 function AppRoutes() {
   return (
@@ -90,20 +116,76 @@ function AppRoutes() {
 
       {/* Staf Admin Routes */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="staf_akademik" />}>
-        <Route path="/admin/dashboard" element={<AdminDashboard />} />
+        <Route
+          path="/admin/dashboard"
+          element={
+            <MultiRoleGate featureName="Dashboard">
+              <AdminDashboard />
+            </MultiRoleGate>
+          }
+        />
         <Route path="/admin/profile" element={<ProfilePage />} />
-        <Route path="/admin/pengajuan-yudisium" element={<AdminPengajuanYudisium />} />
-        <Route path="/admin/berita-acara" element={<BeritaAcara />} />
-        <Route path="/admin/panduan" element={<AdminPanduan />} />
+        <Route
+          path="/admin/pengajuan-yudisium"
+          element={
+            <MultiRoleGate featureName="Pengajuan Yudisium">
+              <AdminPengajuanYudisium />
+            </MultiRoleGate>
+          }
+        />
+        <Route
+          path="/admin/berita-acara"
+          element={
+            <MultiRoleGate featureName="Berita Acara">
+              <BeritaAcara />
+            </MultiRoleGate>
+          }
+        />
+        <Route
+          path="/admin/panduan"
+          element={
+            <MultiRoleGate featureName="Panduan & Dokumen">
+              <AdminPanduan />
+            </MultiRoleGate>
+          }
+        />
       </Route>
 
       {/* Super Admin Routes */}
       <Route element={BYPASS_AUTH_FOR_PREVIEW ? undefined : <ProtectedRoute allowedRole="super_admin" />}>
-        <Route path="/super-admin/dashboard" element={<AdminDashboard />} />
+        <Route
+          path="/super-admin/dashboard"
+          element={
+            <MultiRoleGate featureName="Dashboard">
+              <AdminDashboard />
+            </MultiRoleGate>
+          }
+        />
         <Route path="/super-admin/profile" element={<ProfilePage />} />
-        <Route path="/super-admin/pengajuan-yudisium" element={<AdminPengajuanYudisium />} />
-        <Route path="/super-admin/berita-acara" element={<BeritaAcara />} />
-        <Route path="/super-admin/panduan" element={<AdminPanduan />} />
+        <Route
+          path="/super-admin/pengajuan-yudisium"
+          element={
+            <MultiRoleGate featureName="Pengajuan Yudisium">
+              <AdminPengajuanYudisium />
+            </MultiRoleGate>
+          }
+        />
+        <Route
+          path="/super-admin/berita-acara"
+          element={
+            <MultiRoleGate featureName="Berita Acara">
+              <BeritaAcara />
+            </MultiRoleGate>
+          }
+        />
+        <Route
+          path="/super-admin/panduan"
+          element={
+            <MultiRoleGate featureName="Panduan & Dokumen">
+              <AdminPanduan />
+            </MultiRoleGate>
+          }
+        />
         <Route path="/super-admin/management-role" element={<ManagementRole />} />
         <Route path="/super-admin/form-management" element={<FormManagement />} />
         <Route path="/super-admin/template-berita-acara" element={<TemplateBeritaAcara />} />

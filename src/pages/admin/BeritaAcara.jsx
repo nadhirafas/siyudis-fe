@@ -30,7 +30,6 @@ import {
 import Sidebar from '../../components/Sidebar'
 import { getUser, logout } from '../../services/auth'
 import {
-  API_URL,
   errorMessage,
   fetchProtectedDocumentBlobUrl,
   openProtectedDocument,
@@ -81,7 +80,7 @@ function writeJsonStorage(key, value) {
   try {
     window.localStorage.setItem(key, JSON.stringify(value))
   } catch {
-    // Abaikan jika storage penuh atau diblokir
+
   }
 }
 
@@ -142,6 +141,30 @@ const pick = (...vals) => {
     if (v !== undefined && v !== null && String(v).trim() !== '') return v
   }
   return ''
+}
+
+function isStudentSuspendedOrRemovedFromDraft(p) {
+  const raw = p?.raw || p || {}
+  const st = String(p?.status || raw.status || '').trim().toLowerCase()
+  return Boolean(
+    st === 'skorsing' ||
+      p?.isSkorsing === true ||
+      raw.is_skorsing === true ||
+      raw.skorsing === true
+  )
+}
+
+function isInSelectedEvent(p, effectiveEventId) {
+  if (!effectiveEventId) return true
+  const evId = String(
+    p?.eventId ??
+      p?.baEventId ??
+      p?.raw?.yudisium_event_id ??
+      p?.raw?.event_id ??
+      ''
+  ).trim()
+  if (!evId) return false
+  return evId === String(effectiveEventId)
 }
 
 function collectPenilaianObjects(p) {
@@ -444,22 +467,27 @@ function resolveBeritaAcaraInfo(p, submittedMap = {}) {
       p?.beritaAcaraNomorSurat,
       raw.nomor_surat,
       raw.nomor_dokumen,
+      raw.berita_acara?.nomor_surat,
       stored?.nomorSurat
     ),
     tanggalSurat: pick(
       p?.beritaAcaraTanggalSurat,
       raw.tanggal_surat,
       raw.tanggal_dokumen,
+      raw.berita_acara?.tanggal_surat,
       stored?.tanggalSurat
     ),
     periode: pick(
       p?.beritaAcaraPeriode,
       raw.periode_berita_acara,
+      raw.berita_acara?.periode,
       stored?.periode
     ),
     eventId: pick(
       p?.beritaAcaraEventId,
       p?.eventId,
+      raw.yudisium_event_id,
+      raw.event_id,
       stored?.eventId
     ),
   }
@@ -1868,6 +1896,7 @@ export default function BeritaAcara() {
   const [tanggalSurat, setTanggalSurat] = useState('')
   const [pickedEventId, setPickedEventId] = useState('')
   const [isConfigSaved, setIsConfigSaved] = useState(false)
+  const [savingConfig, setSavingConfig] = useState(false)
 
   const [localDrafts, setLocalDrafts] = useState(() => readJsonStorage(DRAFTS_STORAGE_KEY, {}))
   const [submittedBaMap, setSubmittedBaMap] = useState(() =>
@@ -1900,8 +1929,9 @@ export default function BeritaAcara() {
     events.find((e) => e.is_active) ||
     events[0] ||
     null
+  const effectiveEventId = effectiveEvent ? String(effectiveEvent.id) : ''
 
-  const configScopeKey = `${selectedProdiId || 'default'}__${effectiveEvent?.id || 'default'}`
+  const configScopeKey = `${selectedProdiId || 'default'}__${effectiveEventId || 'default'}`
 
   useEffect(() => {
     const onDocClick = (e) => {
@@ -1926,19 +1956,68 @@ export default function BeritaAcara() {
     }
   }, [])
 
+  const enrichedPengajuan = useMemo(
+    () =>
+      pengajuan.map((p) => {
+        const baInfo = resolveBeritaAcaraInfo(p, submittedBaMap)
+        const idInfo = getStudentDisplayIdentity(p)
+        return {
+          ...p,
+          nama: idInfo.nama,
+          nim: idInfo.nim,
+          beritaAcaraId: baInfo.baId || p.beritaAcaraId || '',
+          beritaAcaraGroupKey: baInfo.groupKey || '',
+          beritaAcaraStatus: baInfo.baStatus || p.beritaAcaraStatus || '',
+          baNomorSurat: baInfo.nomorSurat || '',
+          baTanggalSurat: baInfo.tanggalSurat || '',
+          baPeriode: baInfo.periode || '',
+          baEventId: baInfo.eventId || p.eventId,
+        }
+      }),
+    [pengajuan, submittedBaMap]
+  )
+
+  const prodiStudents = useMemo(
+    () =>
+      enrichedPengajuan.filter(
+        (p) =>
+          String(p.prodiId) === selectedProdiId &&
+          isInSelectedEvent(p, effectiveEventId) &&
+          !p.beritaAcaraGroupKey &&
+          !isStudentSuspendedOrRemovedFromDraft(p)
+      ),
+    [enrichedPengajuan, selectedProdiId, effectiveEventId]
+  )
+
+  const activeBaId = useMemo(() => {
+    const found = enrichedPengajuan.find(
+      (p) =>
+        String(p.prodiId) === selectedProdiId &&
+        isInSelectedEvent(p, effectiveEventId) &&
+        p.beritaAcaraId &&
+        !String(p.beritaAcaraId).startsWith('ba-')
+    )
+    return found?.beritaAcaraId || ''
+  }, [enrichedPengajuan, selectedProdiId, effectiveEventId])
+
   useEffect(() => {
+    const serverRow = enrichedPengajuan.find(
+      (p) =>
+        String(p.prodiId) === selectedProdiId &&
+        isInSelectedEvent(p, effectiveEventId) &&
+        (p.baNomorSurat || p.baTanggalSurat)
+    )
     const stored = savedConfigs[configScopeKey] || null
-    if (stored) {
-      setNomorSurat(stored.nomorSurat ?? '')
-      setTanggalSurat(stored.tanggalSurat ?? '')
-      if (stored.eventId) setPickedEventId(String(stored.eventId))
-      setIsConfigSaved(Boolean(stored.nomorSurat || stored.tanggalSurat))
-    } else {
-      setNomorSurat('')
-      setTanggalSurat('')
-      setIsConfigSaved(false)
+    const resolvedNomor = serverRow?.baNomorSurat || stored?.nomorSurat || ''
+    const resolvedTanggal = serverRow?.baTanggalSurat || stored?.tanggalSurat || ''
+
+    setNomorSurat(resolvedNomor)
+    setTanggalSurat(resolvedTanggal)
+    if (!pickedEventId && stored?.eventId) {
+      setPickedEventId(String(stored.eventId))
     }
-  }, [configScopeKey, savedConfigs])
+    setIsConfigSaved(Boolean(resolvedNomor || resolvedTanggal))
+  }, [configScopeKey, savedConfigs, enrichedPengajuan, selectedProdiId, effectiveEventId, pickedEventId])
 
   const loadAll = useCallback(
     () =>
@@ -2004,60 +2083,66 @@ export default function BeritaAcara() {
     }, 7000)
   }, [])
 
-  const handleSaveConfig = () => {
-    const evId = effectiveEvent ? String(effectiveEvent.id) : ''
-    const entry = {
-      nomorSurat: nomorSurat.trim(),
-      tanggalSurat,
-      eventId: evId,
-      periode: effectiveEvent
-        ? `${effectiveEvent.nama_event}${effectiveEvent.periode ? ` (${effectiveEvent.periode})` : ''}`
-        : '',
-    }
-    setSavedConfigs((prev) => {
-      const next = {
-        ...prev,
-        [configScopeKey]: entry,
-      }
-      writeJsonStorage(CONFIG_STORAGE_KEY, next)
-      return next
-    })
-    setIsConfigSaved(true)
-    flash('success', 'Konfigurasi dokumen Berita Acara berhasil disimpan.')
-  }
-
   const periodeLabel = effectiveEvent
     ? `${effectiveEvent.nama_event}${effectiveEvent.periode ? ` (${effectiveEvent.periode})` : ''}`
     : ''
 
-  const enrichedPengajuan = useMemo(
-    () =>
-      pengajuan.map((p) => {
-        const baInfo = resolveBeritaAcaraInfo(p, submittedBaMap)
-        const idInfo = getStudentDisplayIdentity(p)
-        return {
-          ...p,
-          nama: idInfo.nama,
-          nim: idInfo.nim,
-          beritaAcaraId: baInfo.baId || p.beritaAcaraId || '',
-          beritaAcaraGroupKey: baInfo.groupKey || '',
-          beritaAcaraStatus: baInfo.baStatus || p.beritaAcaraStatus || '',
-          baNomorSurat: baInfo.nomorSurat || '',
-          baTanggalSurat: baInfo.tanggalSurat || '',
-          baPeriode: baInfo.periode || '',
-          baEventId: baInfo.eventId || p.eventId,
-        }
-      }),
-    [pengajuan, submittedBaMap]
-  )
+  const handleSaveConfig = async () => {
+    const cleanNomor = nomorSurat.trim()
+    const evId = effectiveEvent ? String(effectiveEvent.id) : ''
+    const payload = {}
+    if (cleanNomor) {
+      payload.nomor_surat = cleanNomor
+      payload.nomor_dokumen = cleanNomor
+    }
+    if (tanggalSurat) {
+      payload.tanggal_surat = tanggalSurat
+      payload.tanggal_dokumen = tanggalSurat
+    }
+    if (effectiveEvent?.periode) {
+      payload.periode = effectiveEvent.periode
+    }
 
-  const prodiStudents = useMemo(
-    () =>
-      enrichedPengajuan.filter(
-        (p) => String(p.prodiId) === selectedProdiId && !p.beritaAcaraGroupKey
-      ),
-    [enrichedPengajuan, selectedProdiId]
-  )
+    setSavingConfig(true)
+    try {
+      if (activeBaId && Object.keys(payload).length > 0) {
+        await updateBeritaAcaraMeta(activeBaId, payload)
+      }
+
+      const entry = {
+        nomorSurat: cleanNomor,
+        tanggalSurat,
+        eventId: evId,
+        periode: periodeLabel,
+      }
+      setSavedConfigs((prev) => {
+        const next = {
+          ...prev,
+          [configScopeKey]: entry,
+        }
+        writeJsonStorage(CONFIG_STORAGE_KEY, next)
+        return next
+      })
+      setIsConfigSaved(true)
+      flash(
+        'success',
+        activeBaId
+          ? 'Konfigurasi dokumen Berita Acara berhasil disimpan ke server.'
+          : 'Konfigurasi disimpan sementara. Nomor surat akan dikirim ke server saat Berita Acara dibuat/diajukan.'
+      )
+      if (activeBaId) {
+        await loadAll()
+      }
+    } catch (err) {
+      setIsConfigSaved(false)
+      flash(
+        'error',
+        errorMessage(err, 'Gagal menyimpan konfigurasi dokumen Berita Acara ke server.')
+      )
+    } finally {
+      setSavingConfig(false)
+    }
+  }
 
   const countLengkap = prodiStudents.filter(
     (st) => statusAtribut(st, localDrafts) === 'LENGKAP'
@@ -2107,9 +2192,13 @@ export default function BeritaAcara() {
   const returnedBaList = useMemo(
     () =>
       enrichedPengajuan.filter(
-        (p) => String(p.prodiId) === selectedProdiId && isBaRevision(p.beritaAcaraStatus)
+        (p) =>
+          String(p.prodiId) === selectedProdiId &&
+          isInSelectedEvent(p, effectiveEventId) &&
+          isBaRevision(p.beritaAcaraStatus) &&
+          !isStudentSuspendedOrRemovedFromDraft(p)
       ),
-    [enrichedPengajuan, selectedProdiId]
+    [enrichedPengajuan, selectedProdiId, effectiveEventId]
   )
 
   const baGroups = useMemo(() => {
@@ -2689,10 +2778,11 @@ export default function BeritaAcara() {
                 </div>
                 <div className="relative">
                   <select
-                    value={effectiveEvent ? String(effectiveEvent.id) : ''}
+                    value={effectiveEventId}
                     onChange={(e) => {
                       setPickedEventId(e.target.value)
                       setIsConfigSaved(false)
+                      setPage(1)
                     }}
                     className={`${fieldCls} appearance-none pr-8`}
                   >
@@ -2714,12 +2804,17 @@ export default function BeritaAcara() {
             <div className="mt-4 flex justify-end">
               <button
                 type="button"
+                disabled={savingConfig}
                 onClick={handleSaveConfig}
-                className={`flex h-[34px] w-full items-center justify-center gap-1.5 rounded-xl px-4 text-[10.5px] font-bold text-white transition sm:w-auto ${
+                className={`flex h-[34px] w-full items-center justify-center gap-1.5 rounded-xl px-4 text-[10.5px] font-bold text-white transition disabled:opacity-60 sm:w-auto ${
                   isConfigSaved ? 'bg-[#16A34A]' : 'bg-[#64748B] hover:bg-[#0A477F]'
                 }`}
               >
-                {isConfigSaved ? (
+                {savingConfig ? (
+                  <>
+                    Menyimpan... <Loader2 size={14} className="animate-spin" />
+                  </>
+                ) : isConfigSaved ? (
                   <>
                     Data Tersimpan <Check size={14} />
                   </>
@@ -2739,7 +2834,11 @@ export default function BeritaAcara() {
             <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {prodis.map((p) => {
                 const list = enrichedPengajuan.filter(
-                  (s) => String(s.prodiId) === String(p.id) && !s.beritaAcaraGroupKey
+                  (s) =>
+                    String(s.prodiId) === String(p.id) &&
+                    isInSelectedEvent(s, effectiveEventId) &&
+                    !s.beritaAcaraGroupKey &&
+                    !isStudentSuspendedOrRemovedFromDraft(s)
                 )
                 const lengkap = list.filter(
                   (s) => statusAtribut(s, localDrafts) === 'LENGKAP'

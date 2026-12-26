@@ -43,6 +43,9 @@ import {
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
 
+const URL_SPLIT_REGEX = /(https?:\/\/[^\s]+)/g
+const URL_CHECK_REGEX = /^https?:\/\/[^\s]+$/i
+
 function parseMaxFileBytes(maxFileSize) {
   const match = String(maxFileSize || '5 MB').match(/(\d+(?:\.\d+)?)/)
   const mb = match ? parseFloat(match[1]) : 5
@@ -50,9 +53,8 @@ function parseMaxFileBytes(maxFileSize) {
 }
 
 function linkifyText(text) {
-  const urlRegex = /(https?:\/\/[^\s]+)/g
-  return text.split(urlRegex).map((part, i) => {
-    if (!urlRegex.test(part)) return part
+  return text.split(URL_SPLIT_REGEX).map((part, i) => {
+    if (!URL_CHECK_REGEX.test(part)) return part
     const trailingMatch = part.match(/[),.]+$/)
     const trailing = trailingMatch ? trailingMatch[0] : ''
     const cleanUrl = trailing ? part.slice(0, -trailing.length) : part
@@ -137,6 +139,15 @@ function resolveDocumentPreviewUrl(file) {
     return str
   }
   return fileUrl(str)
+}
+
+function DefaultAvatarIcon() {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
+      <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
+      <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
+    </div>
+  )
 }
 
 function Sidebar({ isOpen, onClose }) {
@@ -269,13 +280,6 @@ function Header({ onOpenSidebar, user, isViewOnly, isFormOpen }) {
     setProfileOpen(false)
     navigate('/')
   }
-
-  const DefaultAvatarIcon = () => (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
-      <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
-      <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
-    </div>
-  )
 
   return (
     <header className="fixed left-0 right-0 top-0 z-30 flex h-[88px] items-center justify-between border-b border-gray-100 bg-white px-4 lg:left-[272px] lg:px-8">
@@ -419,7 +423,6 @@ function DocumentCard({
   const displayType = document.type || 'PDF/PNG'
   const maxFileLabel = document.maxFileSize || '5 MB'
   const maxFileBytes = parseMaxFileBytes(maxFileLabel)
-  const previewUrl = resolveDocumentPreviewUrl(file)
   const [openingPreview, setOpeningPreview] = useState(false)
 
   const validateFile = (selectedFile) => {
@@ -455,11 +458,12 @@ function DocumentCard({
 
   const handlePreview = async () => {
     if (file instanceof File) {
-      if (!previewUrl) return
-      window.open(previewUrl, '_blank', 'noopener,noreferrer')
-      setTimeout(() => URL.revokeObjectURL(previewUrl), 10000)
+      const objectUrl = URL.createObjectURL(file)
+      window.open(objectUrl, '_blank', 'noopener,noreferrer')
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000)
       return
     }
+    const previewUrl = resolveDocumentPreviewUrl(file)
     setOpeningPreview(true)
     try {
       await openProtectedDocument(file?.fieldValueId, previewUrl)
@@ -469,6 +473,10 @@ function DocumentCard({
       setOpeningPreview(false)
     }
   }
+
+  const canPreview = Boolean(
+    file instanceof File || file?.fieldValueId || resolveDocumentPreviewUrl(file)
+  )
 
   if (disabled) {
     return (
@@ -575,7 +583,7 @@ function DocumentCard({
               <button
                 type="button"
                 onClick={handlePreview}
-                disabled={(!previewUrl && !file?.fieldValueId) || openingPreview}
+                disabled={!canPreview || openingPreview}
                 className="flex h-9 flex-1 items-center justify-center gap-2 rounded-lg border border-[#cfd7e6] bg-white text-xs font-semibold text-[#173b6d] hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {openingPreview ? (
@@ -741,9 +749,7 @@ export default function FormEditPengajuanPage() {
   const rawStatus = String(pengajuan?.status || pengajuan?.raw?.status || '').toLowerCase()
   const suspension = getSuspensionInfo(user, pengajuan)
 
-  const isSuspended = Boolean(
-    suspension.isSuspended || ['suspended', 'skorsing', 'ditangguhkan'].includes(rawStatus)
-  )
+  const isSuspended = Boolean(suspension.isSuspended)
   const endDateFormatted =
     suspension.endDateFormatted ||
     (suspension.endDate ? formatDate(suspension.endDate) : null)
@@ -1192,7 +1198,7 @@ export default function FormEditPengajuanPage() {
             >
               <input
                 type="checkbox"
-                checked={isReadOnly || isPostSuspensionReady ? true : integrityChecked}
+                checked={isReadOnly ? true : integrityChecked}
                 disabled={isReadOnly}
                 onChange={(e) => setIntegrityChecked(e.target.checked)}
                 className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
@@ -1258,10 +1264,10 @@ export default function FormEditPengajuanPage() {
 
                 <button
                   type="button"
-                  disabled={submitting || hasFileErrors}
+                  disabled={submitting || hasFileErrors || !integrityChecked}
                   onClick={handleSubmitForm}
                   className={`shadow-sm flex h-12 w-full min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white transition sm:w-auto ${
-                    submitting || hasFileErrors
+                    submitting || hasFileErrors || !integrityChecked
                       ? 'cursor-not-allowed bg-[#8592a3]'
                       : 'cursor-pointer bg-[#03447E] hover:bg-[#063B69]'
                   }`}

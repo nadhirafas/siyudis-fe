@@ -1,12 +1,16 @@
 import { clearToken, clearUser, getToken } from './auth'
 
-export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 
-export const BACKEND_ORIGIN = API_URL.replace(/\/api$/, '')
+export const BACKEND_ORIGIN = API_URL.replace(/\/api\/?$/i, '').replace(/\/+$/, '')
 
 const FILE_NAME_MAP_KEY = 'siyudis_uploaded_file_names_v1'
 
 let unauthorizedRedirectInFlight = false
+
+export function resetUnauthorizedRedirectFlag() {
+  unauthorizedRedirectInFlight = false
+}
 
 export function saveUploadedFileName(filePath, originalName) {
   if (!filePath || !originalName) return
@@ -16,7 +20,6 @@ export function saveUploadedFileName(filePath, originalName) {
     map[String(filePath).trim()] = String(originalName).trim()
     localStorage.setItem(FILE_NAME_MAP_KEY, JSON.stringify(map))
   } catch {
-    // Abaikan error storage quota/private mode
   }
 }
 
@@ -122,7 +125,11 @@ function handleUnauthorized(redirectOn401 = true) {
   if (!redirectOn401 || typeof window === 'undefined') return
   const currentPath = window.location.pathname || '/'
   const isLoginRoute = currentPath === '/' || currentPath.startsWith('/login')
-  if (!isLoginRoute && !unauthorizedRedirectInFlight) {
+  if (isLoginRoute) {
+    unauthorizedRedirectInFlight = false
+    return
+  }
+  if (!unauthorizedRedirectInFlight) {
     unauthorizedRedirectInFlight = true
     window.location.replace('/')
   }
@@ -141,7 +148,10 @@ export async function apiRequest(path, options = {}) {
   } = options
 
   const headers = {
-    Accept: responseType === 'blob' ? 'application/pdf, application/octet-stream, application/json' : 'application/json',
+    Accept:
+      responseType === 'blob'
+        ? 'application/pdf, application/octet-stream, application/json'
+        : 'application/json',
     ...(customHeaders || {}),
   }
 
@@ -161,12 +171,15 @@ export async function apiRequest(path, options = {}) {
     payload = JSON.stringify(body)
   }
 
+  const cleanPath = String(path || '').startsWith('/') ? String(path) : `/${String(path || '')}`
+  const requestUrl = `${API_URL}${cleanPath}${buildQuery(params)}`
+
   const controller = new AbortController()
   const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
 
   let response
   try {
-    response = await fetch(`${API_URL}${path}${buildQuery(params)}`, {
+    response = await fetch(requestUrl, {
       method,
       headers,
       body: payload,
@@ -195,10 +208,11 @@ export async function apiRequest(path, options = {}) {
         if (data?.message) message = data.message
       }
     } catch {
-      // Abaikan parse error pada 401
     }
     throw new ApiError(message, 401, data?.errors, data)
   }
+
+  unauthorizedRedirectInFlight = false
 
   if (responseType === 'blob') {
     if (!response.ok) {
@@ -213,7 +227,6 @@ export async function apiRequest(path, options = {}) {
       throw new ApiError('Berkas yang diunduh kosong.', response.status || 204)
     }
 
-    // Jika backend mengembalikan JSON/HTML error dengan HTTP 200 (kasus edge-case)
     if (contentType.includes('application/json') || contentType.includes('text/html')) {
       const text = await blob.text()
       try {
@@ -315,15 +328,15 @@ export function fileUrl(path) {
   if (/^(https?:\/\/|blob:|data:)/i.test(raw)) return raw
   const clean = raw.replace(/^\/+/, '').replace(/^public\//i, '')
   if (clean.startsWith('api/')) {
-    return `${BACKEND_ORIGIN}/${clean}`
+    return BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/${clean}` : `/${clean}`
   }
   if (clean.startsWith('pengajuan-dokumen/')) {
-    return `${API_URL}/${clean}`
+    return API_URL ? `${API_URL}/${clean}` : `/${clean}`
   }
   if (clean.startsWith('storage/')) {
-    return `${BACKEND_ORIGIN}/${clean}`
+    return BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/${clean}` : `/${clean}`
   }
-  return `${BACKEND_ORIGIN}/storage/${clean}`
+  return BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/storage/${clean}` : `/storage/${clean}`
 }
 
 function normalizeProtectedDocPath(input) {

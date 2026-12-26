@@ -1,16 +1,8 @@
-import { apiRequest, ApiError, unwrap, unwrapList } from './api'
+import { apiRequest, ApiError } from './api'
 
 const DEFAULT_TIMEOUT_MS = 20000
 const PDF_TIMEOUT_MS = 90000
 const UPLOAD_TIMEOUT_MS = 60000
-
-function unwrapObject(res) {
-  const payload = res?.data ?? res
-  if (payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) {
-    return payload.data
-  }
-  return payload
-}
 
 function assertRole(role) {
   if (!role || !['kaprodi', 'kadep', 'manit'].includes(String(role).toLowerCase())) {
@@ -23,6 +15,7 @@ function assertId(id, label = 'ID') {
   if (id === undefined || id === null || String(id).trim() === '') {
     throw new ApiError(`${label} tidak valid.`, 400)
   }
+  return encodeURIComponent(String(id).trim())
 }
 
 async function request(path, options = {}) {
@@ -66,9 +59,8 @@ async function request(path, options = {}) {
 // =========================================================
 // PROFIL & E-SIGNATURE (Kaprodi / Kadep / Manit)
 // =========================================================
-export async function getMyProfile() {
-  const res = await request('/profile')
-  return unwrapObject(res)
+export function getMyProfile() {
+  return request('/profile')
 }
 
 export function updateMyProfile(payload) {
@@ -88,9 +80,8 @@ export function updateMyProfile(payload) {
   })
 }
 
-export async function getMySignature() {
-  const res = await request('/signature/me')
-  return unwrapObject(res)
+export function getMySignature() {
+  return request('/signature/me')
 }
 
 export function saveMySignature(file, hasExisting = false) {
@@ -120,20 +111,18 @@ export function saveMySignature(file, hasExisting = false) {
 // =========================================================
 // MASTER DATA
 // =========================================================
-export async function getProgramStudiList(params = {}) {
-  const res = await request('/program-studi', { params })
-  return unwrapList(res)
+export function getProgramStudiList(params = {}) {
+  return request('/program-studi', { params })
 }
 
-export async function getYudisiumEvents(params = {}) {
-  const res = await request('/yudisium-events', { params })
-  return unwrapList(res)
+export function getYudisiumEvents(params = {}) {
+  return request('/yudisium-events', { params })
 }
 
 // =========================================================
 // BERITA ACARA & APPROVAL (role: 'kaprodi' | 'kadep' | 'manit')
 // =========================================================
-export async function getBeritaAcaraList(role, params = {}) {
+export function getBeritaAcaraList(role, params = {}) {
   const validRole = assertRole(role)
   const queryParams = {}
 
@@ -143,21 +132,19 @@ export async function getBeritaAcaraList(role, params = {}) {
   if (params.search) queryParams.search = params.search
   if (params.periode) queryParams.periode = params.periode
 
-  const res = await request(`/${validRole}/berita-acara`, { params: queryParams })
-  return unwrapList(res)
+  return request(`/${validRole}/berita-acara`, { params: queryParams })
 }
 
-export async function getBeritaAcaraDetail(role, id) {
+export function getBeritaAcaraDetail(role, id) {
   const validRole = assertRole(role)
-  assertId(id, 'ID Berita Acara')
-  const res = await request(`/${validRole}/berita-acara/${id}`)
-  return unwrapObject(res)
+  const encodedId = assertId(id, 'ID Berita Acara')
+  return request(`/${validRole}/berita-acara/${encodedId}`)
 }
 
 export function approveBeritaAcara(role, id, payload = undefined) {
   const validRole = assertRole(role)
-  assertId(id, 'ID Berita Acara')
-  return request(`/${validRole}/berita-acara/${id}/approve`, {
+  const encodedId = assertId(id, 'ID Berita Acara')
+  return request(`/${validRole}/berita-acara/${encodedId}/approve`, {
     method: 'PATCH',
     ...(payload !== undefined ? { body: payload } : {}),
     timeoutMs: PDF_TIMEOUT_MS,
@@ -166,8 +153,8 @@ export function approveBeritaAcara(role, id, payload = undefined) {
 
 export function rejectBeritaAcara(role, id, catatanRevisiInternal) {
   const validRole = assertRole(role)
-  assertId(id, 'ID Berita Acara')
-  return request(`/${validRole}/berita-acara/${id}/reject`, {
+  const encodedId = assertId(id, 'ID Berita Acara')
+  return request(`/${validRole}/berita-acara/${encodedId}/reject`, {
     method: 'PATCH',
     body: {
       catatan_revisi_internal: catatanRevisiInternal ?? '',
@@ -175,17 +162,16 @@ export function rejectBeritaAcara(role, id, catatanRevisiInternal) {
   })
 }
 
-export async function previewBeritaAcaraHtml(id, options = {}) {
-  assertId(id, 'ID Berita Acara')
-  const res = await request(`/berita-acara/${id}/preview`, {
+export function previewBeritaAcaraHtml(id, options = {}) {
+  const encodedId = assertId(id, 'ID Berita Acara')
+  return request(`/berita-acara/${encodedId}/preview`, {
     timeoutMs: options.timeoutMs ?? UPLOAD_TIMEOUT_MS,
   })
-  return unwrap(res)
 }
 
 export function exportBeritaAcaraPdf(id, options = {}) {
-  assertId(id, 'ID Berita Acara')
-  return request(`/berita-acara/${id}/export`, {
+  const encodedId = assertId(id, 'ID Berita Acara')
+  return request(`/berita-acara/${encodedId}/export`, {
     responseType: 'blob',
     timeoutMs: options.timeoutMs ?? PDF_TIMEOUT_MS,
   })

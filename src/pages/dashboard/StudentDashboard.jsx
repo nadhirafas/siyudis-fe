@@ -36,10 +36,6 @@ import {
 import useCurrentUser from '../../hooks/useCurrentUser'
 import ugmLogo from '../../assets/ugm-logo.png'
 
-// =============================================================
-// DEFAULT STATUS
-// =============================================================
-
 const DEFAULT_STATUS = {
   registrationOpen: false,
   isSuspended: false,
@@ -60,10 +56,6 @@ const DEFAULT_STATUS = {
   tahap6: { status: 'waiting', completedAt: null, suspendedAt: null },
   tahap7: { status: 'waiting', issuedAt: null },
 }
-
-// =============================================================
-// HELPER PARSING TANGGAL PERIODE
-// =============================================================
 
 function parseStartDateMs(value) {
   if (!value) return null
@@ -91,10 +83,6 @@ function pickLatestBa(raw) {
   return typeof raw === 'object' ? raw : null
 }
 
-// =============================================================
-// MAPPING DATA REAL DARI BACKEND KE 7 TAHAP
-// =============================================================
-
 function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
   const submission = normalizedPengajuan?.raw ?? normalizedPengajuan ?? null
 
@@ -103,8 +91,7 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
   const endMs = parseEndDateMs(activeEvent?.tgl_tutup)
 
   const inWindow =
-    (startMs === null || startMs <= nowMs) &&
-    (endMs === null || endMs >= nowMs)
+    (startMs === null || startMs <= nowMs) && (endMs === null || endMs >= nowMs)
 
   const isEventOpen = Boolean(
     activeEvent &&
@@ -120,8 +107,16 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
     ? {
         id: activeEvent.id,
         nama: activeEvent.nama_event || activeEvent.nama || 'Periode Yudisium',
-        tglMulai: activeEvent.tgl_buka || activeEvent.tgl_mulai || activeEvent.tanggal_mulai || null,
-        tglSelesai: activeEvent.tgl_tutup || activeEvent.tgl_selesai || activeEvent.tanggal_selesai || null,
+        tglMulai:
+          activeEvent.tgl_buka ||
+          activeEvent.tgl_mulai ||
+          activeEvent.tanggal_mulai ||
+          null,
+        tglSelesai:
+          activeEvent.tgl_tutup ||
+          activeEvent.tgl_selesai ||
+          activeEvent.tanggal_selesai ||
+          null,
         tglYudisium: activeEvent.tgl_yudisium || activeEvent.tanggal_yudisium || null,
       }
     : null
@@ -141,11 +136,7 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
     latestBaEarly?.status ??
     ''
 
-  const isSuspended = Boolean(
-    suspension.isSuspended ||
-      ['suspended', 'skorsing', 'ditangguhkan'].includes(st) ||
-      ['suspended', 'skorsing', 'ditangguhkan'].includes(String(rawBaStatusEarly).toLowerCase())
-  )
+  const isSuspended = Boolean(suspension.isSuspended)
   const suspensionEndDate = suspension.endDate || submission?.skorsing_selesai_at || null
   const suspensionDurationLabel = suspension.durasi || submission?.durasi_skorsing || ''
   const suspensionReason =
@@ -254,8 +245,20 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
     !isReturned &&
     (Boolean(kaprodiAt) ||
       ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'completed'].includes(st) ||
-      ['approved_kaprodi', 'approved_manit', 'approved_kadep', 'completed', 'published'].includes(normalizedBa) ||
-      ['approved_kaprodi', 'signed_manit', 'signed_kadep', 'published', 'completed'].includes(baStatus))
+      [
+        'approved_kaprodi',
+        'approved_manit',
+        'approved_kadep',
+        'completed',
+        'published',
+      ].includes(normalizedBa) ||
+      [
+        'approved_kaprodi',
+        'signed_manit',
+        'signed_kadep',
+        'published',
+        'completed',
+      ].includes(baStatus))
 
   const manitDone =
     !isReturned &&
@@ -304,7 +307,8 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
     isSuspended,
     suspensionEndDate,
     suspensionDurationLabel,
-    suspensionPeriodName: suspension.periode || submission?.event?.nama_event || periode?.nama || '',
+    suspensionPeriodName:
+      suspension.periode || submission?.event?.nama_event || periode?.nama || '',
     suspensionReason,
     suspendedAtStep,
     isPostSuspensionReady,
@@ -324,7 +328,8 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
       status: studentConfirmed ? 'completed' : draftAvailable ? 'processing' : 'waiting',
       draftBAAvailable: draftAvailable,
       studentConfirmed,
-      needsRevision: st === 'student_revision_requested' || normalizedBa === 'revision_requested',
+      needsRevision:
+        st === 'student_revision_requested' || normalizedBa === 'revision_requested',
       completedAt: confirmedAt,
     },
     tahap4: {
@@ -336,13 +341,14 @@ function mapBackendToStatus(activeEvent, normalizedPengajuan, user) {
       completedAt: manitAt,
     },
     tahap6: {
-      status: isSuspended && suspendedAtStep === 6
-        ? 'suspended'
-        : kadepDone
-          ? 'completed'
-          : manitDone
-            ? 'processing'
-            : 'waiting',
+      status:
+        isSuspended && suspendedAtStep === 6
+          ? 'suspended'
+          : kadepDone
+            ? 'completed'
+            : manitDone
+              ? 'processing'
+              : 'waiting',
       completedAt: kadepAt,
       suspendedAt,
     },
@@ -364,10 +370,6 @@ function getCurrentStep(status) {
   if (status.tahap6.status !== 'completed') return 6
   return 7
 }
-
-// =============================================================
-// MAIN COMPONENT
-// =============================================================
 
 function StudentDashboard() {
   const navigate = useNavigate()
@@ -417,7 +419,6 @@ function StudentDashboard() {
       try {
         sessionStorage.setItem('siyudis_yudisium_status', JSON.stringify(mapped))
       } catch {
-        // Abaikan jika storage penuh/terblokir
       }
       setLoadError('')
     } catch (err) {
@@ -474,7 +475,7 @@ function StudentDashboard() {
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs transition-opacity lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -488,7 +489,7 @@ function StudentDashboard() {
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="absolute -right-12 top-5 flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md hover:bg-white/30 transition lg:hidden shadow-lg border border-white/20 cursor-pointer"
+            className="shadow-lg absolute -right-12 top-5 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/20 text-white backdrop-blur-md transition hover:bg-white/30 lg:hidden"
             aria-label="Tutup Menu"
           >
             <X size={20} />
@@ -518,7 +519,7 @@ function StudentDashboard() {
               setSidebarOpen(false)
               navigate('/dashboard')
             }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl bg-[#2D628F] px-4 text-left shadow-sm cursor-pointer"
+            className="flex h-[43px] w-full cursor-pointer items-center gap-4 rounded-xl bg-[#2D628F] px-4 text-left shadow-sm"
           >
             <Home size={20} strokeWidth={2} className="text-[#FFD32A]" />
             <span className="text-sm font-semibold">Dashboard</span>
@@ -530,7 +531,7 @@ function StudentDashboard() {
               setSidebarOpen(false)
               navigate('/pengajuan-yudisium')
             }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            className="flex h-[43px] w-full cursor-pointer items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <FileText size={20} strokeWidth={1.8} />
             <span className="text-sm">Pengajuan Yudisium</span>
@@ -542,7 +543,7 @@ function StudentDashboard() {
               setSidebarOpen(false)
               navigate('/berita-acara')
             }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            className="flex h-[43px] w-full cursor-pointer items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <ShieldCheck size={20} strokeWidth={1.8} />
             <span className="text-sm">Berita Acara</span>
@@ -554,7 +555,7 @@ function StudentDashboard() {
               setSidebarOpen(false)
               navigate('/panduan')
             }}
-            className="flex h-[43px] w-full items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            className="flex h-[43px] w-full cursor-pointer items-center gap-4 rounded-xl px-4 text-left text-white/65 transition hover:bg-white/10 hover:text-white"
           >
             <BookOpen size={20} strokeWidth={1.8} />
             <span className="text-sm">Panduan &amp; Dokumen</span>
@@ -563,22 +564,22 @@ function StudentDashboard() {
       </aside>
 
       <div className="min-h-screen lg:ml-[272px]">
-        <header className="sticky top-0 z-20 flex h-[72px] sm:h-[78px] items-center justify-between border-b border-slate-100 bg-white px-4 sm:px-8">
+        <header className="sticky top-0 z-20 flex h-[72px] items-center justify-between border-b border-slate-100 bg-white px-4 sm:h-[78px] sm:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#063E73] transition hover:bg-slate-100 lg:hidden cursor-pointer"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#063E73] transition hover:bg-slate-100 lg:hidden"
               aria-label="Buka menu"
             >
               <Menu size={22} />
             </button>
 
             <div className="min-w-0">
-              <h2 className="truncate text-[18px] sm:text-[23px] lg:text-[25px] font-bold leading-tight text-[#111111]">
+              <h2 className="truncate text-[18px] font-bold leading-tight text-[#111111] sm:text-[23px] lg:text-[25px]">
                 Dashboard Mahasiswa
               </h2>
-              <p className="hidden sm:block mt-0.5 text-[12px] text-[#687588]">
+              <p className="mt-0.5 hidden text-[12px] text-[#687588] sm:block">
                 Sistem Informasi Yudisium Terpadu DTEDI SV UGM
               </p>
             </div>
@@ -588,7 +589,7 @@ function StudentDashboard() {
             <button
               type="button"
               onClick={() => setProfileOpen((open) => !open)}
-              className="flex items-center gap-2.5 rounded-full px-1.5 py-1 transition hover:bg-gray-50 cursor-pointer"
+              className="flex cursor-pointer items-center gap-2.5 rounded-full px-1.5 py-1 transition hover:bg-gray-50"
             >
               <ProfileAvatar
                 photo={user?.avatar || user?.photo || user?.foto}
@@ -597,13 +598,13 @@ function StudentDashboard() {
                 size="small"
               />
 
-              <span className="hidden md:inline max-w-[230px] truncate text-[14px] font-bold text-[#111111]">
+              <span className="hidden max-w-[230px] truncate text-[14px] font-bold text-[#111111] md:inline">
                 {displayName}
               </span>
             </button>
 
             {profileOpen && (
-              <div className="shadow-xl z-50 absolute right-0 top-[54px] w-[300px] overflow-hidden rounded-[24px] border border-gray-200/80 bg-white p-5 sm:w-[380px] sm:p-6">
+              <div className="shadow-xl absolute right-0 top-[54px] z-50 w-[300px] overflow-hidden rounded-[24px] border border-gray-200/80 bg-white p-5 sm:w-[380px] sm:p-6">
                 <div className="border-b border-gray-100 pb-4">
                   <p className="text-left text-xs font-semibold text-gray-400">{email}</p>
                 </div>
@@ -634,7 +635,7 @@ function StudentDashboard() {
                       setProfileOpen(false)
                       navigate('/profile')
                     }}
-                    className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-gray-50 cursor-pointer"
+                    className="flex w-full cursor-pointer items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-gray-50"
                   >
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#eef4ff] text-[#163b6c] sm:h-11 sm:w-11">
                       <UserRound size={18} />
@@ -654,7 +655,7 @@ function StudentDashboard() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex w-full items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-red-50/60 cursor-pointer"
+                    className="flex w-full cursor-pointer items-center gap-4 rounded-xl p-2.5 text-left transition hover:bg-red-50/60"
                   >
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#fde8e7] text-[#d9362b] sm:h-11 sm:w-11">
                       <LogOut size={18} />
@@ -674,16 +675,16 @@ function StudentDashboard() {
           </div>
         </header>
 
-        <main className="px-4 sm:px-7 py-6 sm:py-7">
-          <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#174A7C] to-[#3B6498] px-6 sm:px-10 py-6 sm:py-9 text-white shadow-sm">
-            <div className="pointer-events-none absolute right-20 -top-12 h-40 w-40 rounded-full bg-white/[0.06]" />
-            <div className="pointer-events-none absolute -right-2 -bottom-10 h-44 w-44 rounded-full bg-white/[0.06]" />
+        <main className="px-4 py-6 sm:px-7 sm:py-7">
+          <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#174A7C] to-[#3B6498] px-6 py-6 text-white shadow-sm sm:px-10 sm:py-9">
+            <div className="pointer-events-none absolute -top-12 right-20 h-40 w-40 rounded-full bg-white/[0.06]" />
+            <div className="pointer-events-none absolute -bottom-10 -right-2 h-44 w-44 rounded-full bg-white/[0.06]" />
 
             <div className="relative z-10">
-              <h1 className="text-[22px] sm:text-[28px] lg:text-[30px] font-bold leading-tight">
+              <h1 className="text-[22px] font-bold leading-tight sm:text-[28px] lg:text-[30px]">
                 Selamat Datang, {displayName}!
               </h1>
-              <p className="mt-2 sm:mt-3 text-[13px] sm:text-[16px] text-white/95">
+              <p className="mt-2 text-[13px] text-white/95 sm:mt-3 sm:text-[16px]">
                 Pusat kendali dan layanan terpadu pendaftaran yudisium Sarjana Terapan DTEDI SV UGM.
               </p>
             </div>
@@ -778,10 +779,6 @@ function StudentDashboard() {
   )
 }
 
-// =============================================================
-// S1: SUSPENDED EMPTY DASHBOARD VIEW (BELUM AJUKAN ULANG)
-// =============================================================
-
 function SuspendedEmptyDashboardView({ status }) {
   const endDateFormatted = status.suspensionEndDate ? formatDate(status.suspensionEndDate) : null
   const periodName = status.suspensionPeriodName || status.periode?.nama || 'Periode yudisium'
@@ -816,17 +813,17 @@ function SuspendedEmptyDashboardView({ status }) {
         </span>
       </section>
 
-      <section className="mt-5 rounded-2xl bg-white px-5 sm:px-7 py-9 sm:py-11 text-center shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
-        <div className="relative mx-auto mb-5 flex h-[80px] w-[80px] sm:h-[88px] sm:w-[88px] items-center justify-center rounded-[20px] border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC]">
+      <section className="mt-5 rounded-2xl bg-white px-5 py-9 text-center shadow-[0_5px_15px_rgba(0,0,0,0.07)] sm:px-7 sm:py-11">
+        <div className="relative mx-auto mb-5 flex h-[80px] w-[80px] items-center justify-center rounded-[20px] border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFC] sm:h-[88px] sm:w-[88px]">
           <FilePlus2 size={38} strokeWidth={1.8} className="text-[#64748B]" />
           <span className="absolute -right-1 -top-2 h-4 w-4 rounded-full bg-[#94A3B8]" />
         </div>
 
-        <h2 className="text-[20px] sm:text-[28px] font-bold text-[#475569]">
+        <h2 className="text-[20px] font-bold text-[#475569] sm:text-[28px]">
           Pendaftaran Terkunci Sementara
         </h2>
 
-        <p className="mx-auto mt-2 max-w-[660px] text-[13px] sm:text-[15px] leading-6 text-[#64748B]">
+        <p className="mx-auto mt-2 max-w-[660px] text-[13px] leading-6 text-[#64748B] sm:text-[15px]">
           {periodName} sedang dibuka, tetapi Anda masih dalam {durationText}
           {endDateFormatted ? ` hingga ${endDateFormatted}` : ''}. Akses akan terbuka otomatis
           setelah masa skorsing berakhir.
@@ -901,7 +898,7 @@ function PeriodeStudentBanner({ isOpen, periode, onAction }) {
         <button
           type="button"
           onClick={onAction}
-          className="flex shrink-0 items-center justify-center gap-1.5 self-start rounded-xl bg-[#03447E] px-4 py-2 text-[11.5px] font-bold text-white transition hover:bg-[#063B69] sm:self-center cursor-pointer"
+          className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 self-start rounded-xl bg-[#03447E] px-4 py-2 text-[11.5px] font-bold text-white transition hover:bg-[#063B69] sm:self-center"
         >
           Ajukan Sekarang <span>→</span>
         </button>
@@ -918,8 +915,8 @@ function PeriodeStudentBanner({ isOpen, periode, onAction }) {
 function InitialDashboard({ isRegistrationOpen, navigate }) {
   return (
     <>
-      <section className="mt-5 rounded-2xl bg-white px-5 sm:px-7 py-9 sm:py-11 text-center shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
-        <div className="relative mx-auto mb-5 flex h-[80px] w-[80px] sm:h-[88px] sm:w-[88px] items-center justify-center rounded-[20px] border-2 border-dashed border-[#A9D0FF] bg-[#F7FBFF]">
+      <section className="mt-5 rounded-2xl bg-white px-5 py-9 text-center shadow-[0_5px_15px_rgba(0,0,0,0.07)] sm:px-7 sm:py-11">
+        <div className="relative mx-auto mb-5 flex h-[80px] w-[80px] items-center justify-center rounded-[20px] border-2 border-dashed border-[#A9D0FF] bg-[#F7FBFF] sm:h-[88px] sm:w-[88px]">
           <FilePlus2 size={38} strokeWidth={1.8} className="text-[#06447B]" />
           <span
             className={`absolute -right-1 -top-2 h-4 w-4 rounded-full ${
@@ -928,13 +925,13 @@ function InitialDashboard({ isRegistrationOpen, navigate }) {
           />
         </div>
 
-        <h2 className="text-[20px] sm:text-[28px] font-bold text-[#151C2D]">
+        <h2 className="text-[20px] font-bold text-[#151C2D] sm:text-[28px]">
           {isRegistrationOpen
             ? 'Anda Belum Memulai Pengajuan Yudisium'
             : 'Pendaftaran Yudisium Ditutup'}
         </h2>
 
-        <p className="mx-auto mt-2 max-w-[660px] text-[13px] sm:text-[15px] leading-6 text-[#5F6B7A]">
+        <p className="mx-auto mt-2 max-w-[660px] text-[13px] leading-6 text-[#5F6B7A] sm:text-[15px]">
           {isRegistrationOpen
             ? 'Lengkapi dan ajukan berkas persyaratan kelulusan Anda untuk memulai proses verifikasi yudisium.'
             : 'Periode pendaftaran yudisium saat ini sedang ditutup. Silakan pantau pengumuman resmi dari Bagian Akademik DTEDI SV UGM untuk jadwal pembukaan berikutnya.'}
@@ -944,7 +941,7 @@ function InitialDashboard({ isRegistrationOpen, navigate }) {
           <button
             type="button"
             onClick={() => navigate('/pengajuan-yudisium')}
-            className="mt-6 inline-flex items-center gap-3 rounded-xl bg-[#03447E] px-7 py-3 text-[14px] font-bold text-white shadow-sm transition hover:bg-[#063B69] cursor-pointer"
+            className="mt-6 inline-flex cursor-pointer items-center gap-3 rounded-xl bg-[#03447E] px-7 py-3 text-[14px] font-bold text-white shadow-sm transition hover:bg-[#063B69]"
           >
             Mulai Pengajuan <span className="text-lg">→</span>
           </button>
@@ -999,33 +996,63 @@ function ProgressTracker({
   isRegistrationOpen,
   isSuspended,
 }) {
-  const suspendedStepNum = isSuspended ? (status.suspendedAtStep || currentStep || 6) : null
+  const suspendedStepNum = isSuspended ? status.suspendedAtStep || currentStep || 6 : null
 
   const steps = [
-    { number: 1, title: 'Pengajuan Yudisium', description: 'Unggah berkas persyaratan', date: status.tahap1.completedAt || status.tahap1.submittedAt },
-    { number: 2, title: 'Verifikasi Pengajuan Yudisium', description: 'Staf akademik memeriksa berkas', date: status.tahap2.completedAt },
-    { number: 3, title: 'Verifikasi Draft Berita Acara', description: 'Anda memeriksa data draft BA', date: status.tahap3.completedAt },
-    { number: 4, title: 'Validasi Kaprodi', description: 'Review & persetujuan', date: status.tahap4.completedAt },
-    { number: 5, title: 'Pengesahan Manit', description: 'TTE Manit setelah Kaprodi', date: status.tahap5.completedAt },
+    {
+      number: 1,
+      title: 'Pengajuan Yudisium',
+      description: 'Unggah berkas persyaratan',
+      date: status.tahap1.completedAt || status.tahap1.submittedAt,
+    },
+    {
+      number: 2,
+      title: 'Verifikasi Pengajuan Yudisium',
+      description: 'Staf akademik memeriksa berkas',
+      date: status.tahap2.completedAt,
+    },
+    {
+      number: 3,
+      title: 'Verifikasi Draft Berita Acara',
+      description: 'Anda memeriksa data draft BA',
+      date: status.tahap3.completedAt,
+    },
+    {
+      number: 4,
+      title: 'Validasi Kaprodi',
+      description: 'Review & persetujuan',
+      date: status.tahap4.completedAt,
+    },
+    {
+      number: 5,
+      title: 'Pengesahan Manit',
+      description: 'TTE Manit setelah Kaprodi',
+      date: status.tahap5.completedAt,
+    },
     {
       number: 6,
       title: 'Pengesahan Kadep',
       description: 'TTE Kadep setelah Manit',
       date: isSuspended ? status.tahap6.suspendedAt : status.tahap6.completedAt,
     },
-    { number: 7, title: 'Penerbitan Berita Acara Final', description: 'Berita Acara sah TTE siap unduh', date: status.tahap7.issuedAt },
+    {
+      number: 7,
+      title: 'Penerbitan Berita Acara Final',
+      description: 'Berita Acara sah TTE siap unduh',
+      date: status.tahap7.issuedAt,
+    },
   ]
 
   const activeLineStep = isSuspended ? suspendedStepNum : currentStep
 
   return (
-    <section className="mt-6 rounded-2xl bg-white px-4 sm:px-7 py-6 sm:py-7 shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
+    <section className="mt-6 rounded-2xl bg-white px-4 py-6 shadow-[0_5px_15px_rgba(0,0,0,0.07)] sm:px-7 sm:py-7">
       <div className="flex items-center gap-3 border-b border-[#E7EBF0] pb-4">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#C9E0FF] bg-[#F2F8FF]">
           <ClipboardList size={18} strokeWidth={1.8} className="text-[#06447B]" />
         </div>
         <div>
-          <h2 className="text-[15px] sm:text-[16px] font-bold text-[#172033]">
+          <h2 className="text-[15px] font-bold text-[#172033] sm:text-[16px]">
             Pelacakan Progres Pengajuan Yudisium
           </h2>
           <p className="mt-0.5 text-[11px] text-[#7A8493]">
@@ -1039,7 +1066,9 @@ function ProgressTracker({
           <div className="absolute left-[7%] right-[7%] top-[20px] h-[4px] rounded-full bg-[#E5E7EB]" />
           <div
             className="absolute left-[7%] top-[20px] h-[4px] rounded-full bg-[#06447B] transition-all duration-500"
-            style={{ width: activeLineStep <= 1 ? '0%' : `${((activeLineStep - 1) / 6) * 86}%` }}
+            style={{
+              width: activeLineStep <= 1 ? '0%' : `${((activeLineStep - 1) / 6) * 86}%`,
+            }}
           />
           <div className="relative grid grid-cols-7">
             {steps.map((step) => {
@@ -1141,15 +1170,7 @@ function StepStatus({
   if (stepDeferred) {
     return <p className="mt-1.5 text-[9.5px] text-[#A3ACB8]">Ditunda</p>
   }
-  if (step.number === 7 && finalBAAvailable) {
-    return (
-      <div className="mt-1.5 text-center">
-        <p className="text-[9.5px] font-semibold text-[#059669]">✓ Selesai</p>
-        {step.date && <p className="text-[9px] text-[#059669]">{formatShortDate(step.date)}</p>}
-      </div>
-    )
-  }
-  if (completed) {
+  if (completed || (step.number === 7 && finalBAAvailable)) {
     return (
       <div className="mt-1.5 text-center">
         <p className="text-[9.5px] font-semibold text-[#059669]">✓ Selesai</p>
@@ -1165,7 +1186,11 @@ function StepStatus({
         </span>
       )
     }
-    return <span className="mt-1.5 rounded-full bg-[#FFF0C2] px-2.5 py-0.5 text-[9px] font-bold text-[#C46A00]">Proses Aktif</span>
+    return (
+      <span className="mt-1.5 rounded-full bg-[#FFF0C2] px-2.5 py-0.5 text-[9px] font-bold text-[#C46A00]">
+        Proses Aktif
+      </span>
+    )
   }
   return <p className="mt-1.5 text-[9.5px] text-[#A3ACB8]">Menunggu</p>
 }
@@ -1179,7 +1204,8 @@ function ProgressDetail({
   isSuspended,
 }) {
   if (isSuspended) {
-    const periodName = status.suspensionPeriodName || status.periode?.nama || 'Yudisium Periode ini'
+    const periodName =
+      status.suspensionPeriodName || status.periode?.nama || 'Yudisium Periode ini'
     const durationText = status.suspensionDurationLabel
       ? `selama ${status.suspensionDurationLabel}`
       : ''
@@ -1237,7 +1263,7 @@ function ProgressDetail({
           <button
             type="button"
             onClick={() => navigate('/pengajuan-yudisium/edit')}
-            className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer"
+            className="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12px] font-bold text-white transition hover:bg-[#063B69]"
           >
             <Pencil size={14} /> Perbaiki Pengajuan
           </button>
@@ -1259,18 +1285,19 @@ function ProgressDetail({
               <Award size={22} strokeWidth={1.8} className="text-[#047857]" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-[14px] sm:text-[15px] font-bold text-[#073B2B]">
+              <h3 className="text-[14px] font-bold text-[#073B2B] sm:text-[15px]">
                 Berita Acara Kelulusan Telah Terbit &amp; Sah
               </h3>
               <p className="mt-1 max-w-[650px] text-[12px] leading-[19px] text-[#28634F]">
-                Dokumen resmi Berita Acara kelulusan Anda telah ditandatangani secara elektronik oleh pengurus pleno departemen dan siap diunduh untuk syarat wisuda.
+                Dokumen resmi Berita Acara kelulusan Anda telah ditandatangani secara elektronik
+                oleh pengurus pleno departemen dan siap diunduh untuk syarat wisuda.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => navigate('/berita-acara')}
-            className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12.5px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer"
+            className="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12.5px] font-bold text-white transition hover:bg-[#063B69]"
           >
             Unduh Berita Acara Resmi <span className="text-[16px]">→</span>
           </button>
@@ -1281,7 +1308,13 @@ function ProgressDetail({
   }
 
   if (currentStep === 1 || currentStep === 2) {
-    return <ProgressInfo icon={<ShieldCheck size={19} className="text-[#FFD32A]" />} title="Verifikasi Berkas Sedang Berlangsung" description="Pengajuan telah diterima dan sedang diperiksa oleh staf akademik sebelum Draft Berita Acara diterbitkan." />
+    return (
+      <ProgressInfo
+        icon={<ShieldCheck size={19} className="text-[#FFD32A]" />}
+        title="Verifikasi Berkas Sedang Berlangsung"
+        description="Pengajuan telah diterima dan sedang diperiksa oleh staf akademik sebelum Draft Berita Acara diterbitkan."
+      />
+    )
   }
   if (currentStep === 3) {
     if (status.tahap3.draftBAAvailable) {
@@ -1307,33 +1340,73 @@ function ProgressDetail({
           <button
             type="button"
             onClick={() => navigate('/berita-acara')}
-            className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer"
+            className="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#03447E] px-5 py-3 text-[12px] font-bold text-white transition hover:bg-[#063B69]"
           >
             <Eye size={15} strokeWidth={2} /> Tinjau Draft BAK
           </button>
         </div>
       )
     }
-    return <ProgressInfo icon={<Clock3 size={19} className="text-[#FFD32A]" />} title="Menunggu Penerbitan Draft Berita Acara" description="Verifikasi berkas selesai. Staf akademik sedang menyusun Draft Berita Acara untuk Anda tinjau." />
+    return (
+      <ProgressInfo
+        icon={<Clock3 size={19} className="text-[#FFD32A]" />}
+        title="Menunggu Penerbitan Draft Berita Acara"
+        description="Verifikasi berkas selesai. Staf akademik sedang menyusun Draft Berita Acara untuk Anda tinjau."
+      />
+    )
   }
   if (currentStep === 4) {
-    return <ProgressInfo icon={<ShieldCheck size={19} className="text-[#FFD32A]" />} title="Validasi Kaprodi Sedang Berlangsung" description="Berita Acara telah dikonfirmasi dan sedang direview oleh Ketua Program Studi." />
+    return (
+      <ProgressInfo
+        icon={<ShieldCheck size={19} className="text-[#FFD32A]" />}
+        title="Validasi Kaprodi Sedang Berlangsung"
+        description="Berita Acara telah dikonfirmasi dan sedang direview oleh Ketua Program Studi."
+      />
+    )
   }
   if (currentStep === 5) {
-    return <ProgressInfo icon={<ShieldCheck size={19} className="text-[#FFD32A]" />} title="Menunggu Pengesahan Manajer Akademik & Kemahasiswaan (Manit)" description="Validasi Kaprodi selesai. Berita Acara menunggu Tanda Tangan Elektronik dari Manit." />
+    return (
+      <ProgressInfo
+        icon={<ShieldCheck size={19} className="text-[#FFD32A]" />}
+        title="Menunggu Pengesahan Manajer Akademik & Kemahasiswaan (Manit)"
+        description="Validasi Kaprodi selesai. Berita Acara menunggu Tanda Tangan Elektronik dari Manit."
+      />
+    )
   }
   if (currentStep === 6 || currentStep === 7) {
-    return <ProgressInfo icon={<Award size={19} className="text-[#FFD32A]" />} title="Menunggu Pengesahan Ketua Departemen & Penerbitan Final" description="Berita Acara sedang dalam proses penandatanganan elektronik akhir oleh Ketua Departemen." />
+    return (
+      <ProgressInfo
+        icon={<Award size={19} className="text-[#FFD32A]" />}
+        title="Menunggu Pengesahan Ketua Departemen & Penerbitan Final"
+        description="Berita Acara sedang dalam proses penandatanganan elektronik akhir oleh Ketua Departemen."
+      />
+    )
   }
   return null
 }
 
 function HardcopyReminderBox() {
   const items = [
-    { num: '01', title: 'Pasfoto 4×6 Latar Belakang Biru (1 Lembar)', desc: 'Kemeja putih dan jas/blazer hitam resmi (bukan jas almamater), latar belakang biru tua, cetak foto studio berkualitas tajam (bukan foto ponsel atau hasil scan).' },
-    { num: '02', title: 'Sertifikat Kemampuan Bahasa Inggris', desc: 'Sertifikat asli atau legalisir. Wajib melampirkan sertifikat pendamping resmi apabila skor belum memenuhi batas standar minimal yudisium.' },
-    { num: '03', title: 'Formulir Checklist Judul TA / Proyek Akhir', desc: 'Lembar cetak checklist judul TA/Proyek Akhir yang telah disetujui dan ditandatangani asli oleh Dosen Pembimbing TA.' },
-    { num: '04', title: 'Lembar Pengesahan Asli TA / Proyek Akhir', desc: 'Lembar pengesahan asli (1 eksemplar) bertandatangan basah dan berstempel lengkap dari tim dosen penguji, dosen pembimbing, serta Ketua Departemen.' },
+    {
+      num: '01',
+      title: 'Pasfoto 4×6 Latar Belakang Biru (1 Lembar)',
+      desc: 'Kemeja putih dan jas/blazer hitam resmi (bukan jas almamater), latar belakang biru tua, cetak foto studio berkualitas tajam (bukan foto ponsel atau hasil scan).',
+    },
+    {
+      num: '02',
+      title: 'Sertifikat Kemampuan Bahasa Inggris',
+      desc: 'Sertifikat asli atau legalisir. Wajib melampirkan sertifikat pendamping resmi apabila skor belum memenuhi batas standar minimal yudisium.',
+    },
+    {
+      num: '03',
+      title: 'Formulir Checklist Judul TA / Proyek Akhir',
+      desc: 'Lembar cetak checklist judul TA/Proyek Akhir yang telah disetujui dan ditandatangani asli oleh Dosen Pembimbing TA.',
+    },
+    {
+      num: '04',
+      title: 'Lembar Pengesahan Asli TA / Proyek Akhir',
+      desc: 'Lembar pengesahan asli (1 eksemplar) bertandatangan basah dan berstempel lengkap dari tim dosen penguji, dosen pembimbing, serta Ketua Departemen.',
+    },
   ]
 
   return (
@@ -1343,14 +1416,24 @@ function HardcopyReminderBox() {
           <AlertCircle size={18} />
         </div>
         <div>
-          <h4 className="text-[13px] font-bold text-[#78350F]">Pengingat Pengumpulan Berkas Hardcopy</h4>
-          <p className="mt-0.5 text-[11px] text-[#92400E]">Mahasiswa wajib menyerahkan 4 berkas fisik cetak secara langsung ke Bagian Akademik. Abaikan jika Anda sudah menyerahkan berkas.</p>
+          <h4 className="text-[13px] font-bold text-[#78350F]">
+            Pengingat Pengumpulan Berkas Hardcopy
+          </h4>
+          <p className="mt-0.5 text-[11px] text-[#92400E]">
+            Mahasiswa wajib menyerahkan 4 berkas fisik cetak secara langsung ke Bagian Akademik.
+            Abaikan jika Anda sudah menyerahkan berkas.
+          </p>
         </div>
       </div>
       <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
         {items.map((item) => (
-          <div key={item.num} className="flex items-start gap-3 rounded-xl border border-[#FDE68A] bg-white p-3.5">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#FEF3C7] text-[10px] font-bold text-[#B45309]">{item.num}</span>
+          <div
+            key={item.num}
+            className="flex items-start gap-3 rounded-xl border border-[#FDE68A] bg-white p-3.5"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#FEF3C7] text-[10px] font-bold text-[#B45309]">
+              {item.num}
+            </span>
             <div className="min-w-0">
               <p className="text-[11.5px] font-bold text-[#1E293B]">{item.title}</p>
               <p className="mt-1 text-[10.5px] leading-4 text-[#64748B]">{item.desc}</p>
@@ -1366,7 +1449,9 @@ function ProgressInfo({ icon, title, description }) {
   return (
     <div className="mt-7 rounded-xl border border-[#BCD8FF] bg-[#F8FBFF] px-5 py-4">
       <div className="flex items-start gap-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#06447B]">{icon}</div>
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#06447B]">
+          {icon}
+        </div>
         <div>
           <h3 className="text-[13px] font-bold text-[#172033]">{title}</h3>
           <p className="mt-1 max-w-[800px] text-[11px] leading-5 text-[#687588]">{description}</p>
@@ -1388,13 +1473,19 @@ function StatusCard({ title, icon, heading, badge, badgeType = 'neutral', descri
   const style = badgeStyles[badgeType] || badgeStyles.neutral
 
   return (
-    <div className="rounded-2xl bg-white p-5 sm:p-6 shadow-[0_5px_15px_rgba(0,0,0,0.07)]">
+    <div className="rounded-2xl bg-white p-5 shadow-[0_5px_15px_rgba(0,0,0,0.07)] sm:p-6">
       <div className="flex items-start justify-between">
-        <p className="text-[11px] sm:text-[12px] font-bold tracking-wide text-[#6B7585]">{title}</p>
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E0E6EE] text-[#607086]">{icon}</div>
+        <p className="text-[11px] font-bold tracking-wide text-[#6B7585] sm:text-[12px]">
+          {title}
+        </p>
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E0E6EE] text-[#607086]">
+          {icon}
+        </div>
       </div>
-      <h3 className="mt-4 text-[19px] sm:text-[21px] font-bold text-[#111827]">{heading}</h3>
-      <div className={`mt-3 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[11px] font-semibold ${style.wrapper}`}>
+      <h3 className="mt-4 text-[19px] font-bold text-[#111827] sm:text-[21px]">{heading}</h3>
+      <div
+        className={`mt-3 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[11px] font-semibold ${style.wrapper}`}
+      >
         <span className={`h-2 w-2 rounded-full ${style.dot}`} />
         {badge}
       </div>
@@ -1404,7 +1495,14 @@ function StatusCard({ title, icon, heading, badge, badgeType = 'neutral', descri
   )
 }
 
-function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSuspended, finalBAAvailable }) {
+function QuickAccess({
+  navigate,
+  status,
+  hasSubmitted,
+  isRegistrationOpen,
+  isSuspended,
+  finalBAAvailable,
+}) {
   const draftAvailable = status.tahap3.draftBAAvailable && !isSuspended
   const suspendedSubmitted = isSuspended && hasSubmitted
   const suspendedEmpty = isSuspended && !hasSubmitted
@@ -1415,9 +1513,13 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
       <div className="mb-5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="h-7 w-2 rounded-full bg-[#03447E]" />
-          <h2 className="text-[18px] sm:text-[20px] font-bold text-[#111827]">Akses Cepat Layanan</h2>
+          <h2 className="text-[18px] font-bold text-[#111827] sm:text-[20px]">
+            Akses Cepat Layanan
+          </h2>
         </div>
-        <p className="hidden sm:block text-[11px] text-[#7A8493]">Pilih layanan utama untuk mengelola yudisium</p>
+        <p className="hidden text-[11px] text-[#7A8493] sm:block">
+          Pilih layanan utama untuk mengelola yudisium
+        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
@@ -1468,7 +1570,7 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
             <button
               type="button"
               onClick={() => navigate('/pengajuan-yudisium')}
-              className="mt-auto flex h-[46px] w-full items-center justify-center rounded-xl bg-rose-50 text-[13px] font-bold text-rose-600 transition hover:bg-rose-100 cursor-pointer"
+              className="mt-auto flex h-[46px] w-full cursor-pointer items-center justify-center rounded-xl bg-rose-50 text-[13px] font-bold text-rose-600 transition hover:bg-rose-100"
             >
               Pengajuan Ditangguhkan
             </button>
@@ -1476,20 +1578,32 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
             <button
               type="button"
               onClick={() => navigate('/pengajuan-yudisium')}
-              className="mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer"
+              className="mt-auto flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]"
             >
               Hanya Lihat <Lock size={14} />
             </button>
           ) : finalBAAvailable ? (
-            <button type="button" disabled className="mt-auto flex h-[46px] w-full cursor-default items-center justify-center rounded-xl bg-[#ECFBF4] text-[13px] font-bold text-[#047857]">
+            <button
+              type="button"
+              disabled
+              className="mt-auto flex h-[46px] w-full cursor-default items-center justify-center rounded-xl bg-[#ECFBF4] text-[13px] font-bold text-[#047857]"
+            >
               Berkas Disetujui &amp; Selesai
             </button>
           ) : !hasSubmitted && !isRegistrationOpen ? (
-            <button type="button" disabled className="mt-auto flex h-[46px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-[#DCE3EB] bg-[#F1F5F9] text-[13px] font-bold text-[#94A3B8]">
+            <button
+              type="button"
+              disabled
+              className="mt-auto flex h-[46px] w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-[#DCE3EB] bg-[#F1F5F9] text-[13px] font-bold text-[#94A3B8]"
+            >
               Pendaftaran Ditutup <Lock size={14} />
             </button>
           ) : (
-            <button type="button" onClick={() => navigate('/pengajuan-yudisium')} className="mt-auto flex h-[46px] w-full items-center justify-center gap-3 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer">
+            <button
+              type="button"
+              onClick={() => navigate('/pengajuan-yudisium')}
+              className="mt-auto flex h-[46px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]"
+            >
               {hasSubmitted ? 'Lihat Pengajuan' : 'Mulai Pengajuan'} <span className="text-lg">→</span>
             </button>
           )}
@@ -1544,7 +1658,7 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
             <button
               type="button"
               onClick={() => navigate('/berita-acara')}
-              className="mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69] cursor-pointer"
+              className="mt-auto flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#03447E] text-[13px] font-bold text-white transition hover:bg-[#063B69]"
             >
               Lihat Status Berita Acara <span className="text-lg">→</span>
             </button>
@@ -1555,7 +1669,7 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
               onClick={() => navigate('/berita-acara')}
               className={`mt-auto flex h-[46px] w-full items-center justify-center gap-2 rounded-xl text-[13px] font-bold ${
                 !suspendedEmpty && (draftAvailable || finalBAAvailable)
-                  ? 'bg-[#03447E] text-white transition hover:bg-[#063B69] cursor-pointer'
+                  ? 'cursor-pointer bg-[#03447E] text-white transition hover:bg-[#063B69]'
                   : 'cursor-not-allowed border border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8]'
               }`}
             >
@@ -1564,7 +1678,9 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
                 : draftAvailable
                   ? 'Periksa Draft Berita Acara'
                   : 'Belum Tersedia'}
-              {!suspendedEmpty && (draftAvailable || finalBAAvailable) && <span className="text-lg">→</span>}
+              {!suspendedEmpty && (draftAvailable || finalBAAvailable) && (
+                <span className="text-lg">→</span>
+              )}
             </button>
           )}
         </div>
@@ -1574,11 +1690,19 @@ function QuickAccess({ navigate, status, hasSubmitted, isRegistrationOpen, isSus
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#EEF5FF]">
               <BookOpen size={22} strokeWidth={1.8} className="text-[#06447B]" />
             </div>
-            <span className="rounded-full border border-[#E0E4EA] bg-[#F6F7F8] px-3.5 py-1 text-[10.5px] font-semibold text-[#596679]">Dokumen Resmi</span>
+            <span className="rounded-full border border-[#E0E4EA] bg-[#F6F7F8] px-3.5 py-1 text-[10.5px] font-semibold text-[#596679]">
+              Dokumen Resmi
+            </span>
           </div>
           <h3 className="mt-5 text-[18px] font-bold">Panduan dan Dokumen</h3>
-          <p className="mt-3 text-[12px] leading-5 text-[#596679]">Akses format dokumen yang dibutuhkan untuk pengajuan yudisium.</p>
-          <button type="button" onClick={() => navigate('/panduan')} className="mt-auto flex h-[46px] w-full items-center justify-center gap-3 rounded-xl border border-[#DCE3EB] bg-white text-[13px] font-bold text-[#26354A] transition hover:bg-[#F7F9FC] cursor-pointer">
+          <p className="mt-3 text-[12px] leading-5 text-[#596679]">
+            Akses format dokumen yang dibutuhkan untuk pengajuan yudisium.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/panduan')}
+            className="mt-auto flex h-[46px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-[#DCE3EB] bg-white text-[13px] font-bold text-[#26354A] transition hover:bg-[#F7F9FC]"
+          >
             Lihat Panduan &amp; Template <span className="text-lg text-[#687588]">→</span>
           </button>
         </div>
@@ -1659,15 +1783,23 @@ function getBADescription(status) {
       ? `Dapat mengajukan kembali mulai ${formatDate(status.suspensionEndDate)}`
       : 'Dapat mengajukan kembali setelah masa skorsing berakhir'
   }
-  if (status.tahap7.status === 'completed') return 'Berita Acara resmi sudah tersedia dan siap diunduh.'
-  if (status.tahap3.draftBAAvailable) return 'Draft Berita Acara telah diterbitkan dan menunggu konfirmasi Anda.'
+  if (status.tahap7.status === 'completed') {
+    return 'Berita Acara resmi sudah tersedia dan siap diunduh.'
+  }
+  if (status.tahap3.draftBAAvailable) {
+    return 'Draft Berita Acara telah diterbitkan dan menunggu konfirmasi Anda.'
+  }
   return 'Draft BA diterbitkan setelah verifikasi berkas disetujui'
 }
 
 function formatShortDate(date) {
   if (!date) return ''
   try {
-    return new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(date))
+    return new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(date))
   } catch {
     return date
   }
@@ -1675,18 +1807,12 @@ function formatShortDate(date) {
 
 function ProfileAvatar({ photo, email = '', name = '', size = 'small' }) {
   const [imageError, setImageError] = useState(false)
-  const savedPhoto =
-    (email && localStorage.getItem(`profile_photo_${email}`)) ||
-    photo ||
-    null
+  const savedPhoto = (email && localStorage.getItem(`profile_photo_${email}`)) || photo || null
   const showPhoto = Boolean(savedPhoto) && !imageError
   const sizeClass = size === 'large' ? 'h-20 w-20 sm:h-24 sm:w-24' : 'h-9 w-9 lg:h-10 lg:w-10'
 
   return (
-    <div
-      title={name}
-      className={`${sizeClass} shrink-0 rounded-full overflow-hidden`}
-    >
+    <div title={name} className={`${sizeClass} shrink-0 overflow-hidden rounded-full`}>
       {showPhoto ? (
         <img
           src={savedPhoto}
@@ -1695,7 +1821,7 @@ function ProfileAvatar({ photo, email = '', name = '', size = 'small' }) {
           onError={() => setImageError(true)}
         />
       ) : (
-        <div className="relative h-full w-full rounded-full bg-[#c7cbd1] flex items-center justify-center overflow-hidden">
+        <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
           <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
           <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
         </div>

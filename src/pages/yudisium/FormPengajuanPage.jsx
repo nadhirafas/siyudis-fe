@@ -28,19 +28,20 @@ import {
 
 import { clearUser, logout } from '../../services/auth'
 import { formatDate } from '../../services/normalize'
-import { getMyPengajuan } from '../../services/mahasiswaApi'
 import {
   formatBytes,
   getSuspensionInfo,
   isFileType,
   isSelectLikeField,
   isWhatsappField,
-  normalizeMyPengajuan,
   resolveDocumentBadges,
   resolveFieldOptions,
 } from '../../services/mahasiswaStatus'
 import useYudisiumForm from '../../hooks/useYudisiumForm'
 import ugmLogo from '../../assets/ugm-logo.png'
+
+const URL_SPLIT_REGEX = /(https?:\/\/[^\s]+)/g
+const URL_CHECK_REGEX = /^https?:\/\/[^\s]+$/i
 
 function parseMaxFileBytes(maxFileSize) {
   const match = String(maxFileSize || '5 MB').match(/(\d+(?:\.\d+)?)/)
@@ -48,15 +49,9 @@ function parseMaxFileBytes(maxFileSize) {
   return (Number.isFinite(mb) && mb > 0 ? mb : 5) * 1024 * 1024
 }
 
-function renderDescription(description) {
-  if (typeof description !== 'string') return description
-  return linkifyText(description)
-}
-
 function linkifyText(text) {
-  const urlRegex = /(https?:\/\/[^\s]+)/g
-  return text.split(urlRegex).map((part, i) => {
-    if (!urlRegex.test(part)) return part
+  return text.split(URL_SPLIT_REGEX).map((part, i) => {
+    if (!URL_CHECK_REGEX.test(part)) return part
     const trailingMatch = part.match(/[),.]+$/)
     const trailing = trailingMatch ? trailingMatch[0] : ''
     const cleanUrl = trailing ? part.slice(0, -trailing.length) : part
@@ -74,6 +69,11 @@ function linkifyText(text) {
       </Fragment>
     )
   })
+}
+
+function renderDescription(description) {
+  if (typeof description !== 'string') return description
+  return linkifyText(description)
 }
 
 function getBadgeStyleClass(badgeText) {
@@ -182,6 +182,15 @@ function Sidebar({ isOpen, onClose }) {
   )
 }
 
+function DefaultAvatarIcon() {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
+      <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
+      <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
+    </div>
+  )
+}
+
 function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
   const navigate = useNavigate()
   const [profileOpen, setProfileOpen] = useState(false)
@@ -215,13 +224,6 @@ function Header({ onOpenSidebar, user, showFormOpenBadge = false }) {
     setProfileOpen(false)
     navigate('/')
   }
-
-  const DefaultAvatarIcon = () => (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[#c7cbd1]">
-      <div className="absolute top-[22%] h-[36%] w-[36%] rounded-full bg-white" />
-      <div className="absolute bottom-[-10%] h-[50%] w-[75%] rounded-full bg-white" />
-    </div>
-  )
 
   return (
     <header className="fixed left-0 right-0 top-0 z-30 flex h-[88px] items-center justify-between border-b border-gray-100 bg-white px-4 lg:left-[272px] lg:px-8">
@@ -362,7 +364,9 @@ function DocumentCard({
   const isLocked = isClosed || isSuspended
   const activeFile = file || existingFile
   const existingUrl = existingFile?.url || existingFile?.file_url || existingFile?.path || null
-  const canPreview = Boolean(file instanceof File || existingUrl)
+  const canPreview = Boolean(
+    file instanceof File || existingFile?.openDocument || existingUrl
+  )
 
   const rawDescription = document.description ?? ''
   const hasDescription =
@@ -404,11 +408,15 @@ function DocumentCard({
     onFileChange(document.id, selectedFile)
   }
 
-  const handleOpenPreview = () => {
+  const handleOpenPreview = async () => {
     if (file instanceof File) {
       const objectUrl = URL.createObjectURL(file)
       window.open(objectUrl, '_blank', 'noopener,noreferrer')
       setTimeout(() => URL.revokeObjectURL(objectUrl), 10000)
+      return
+    }
+    if (typeof existingFile?.openDocument === 'function') {
+      await existingFile.openDocument()
       return
     }
     if (existingUrl) {
@@ -695,12 +703,14 @@ function SelectField({ label, value, onChange, onBlur, error, placeholder, optio
 export default function FormPengajuanPage() {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [normalizedSubmission, setNormalizedSubmission] = useState(null)
+  const [integrityWarning, setIntegrityWarning] = useState(false)
 
   const {
     user,
     loading,
     loadError,
+    pengajuan,
+    canMengajukan,
     event,
     isClosed: formClosed,
     profile,
@@ -727,40 +737,28 @@ export default function FormPengajuanPage() {
     submit,
   } = useYudisiumForm('create')
 
-  useEffect(() => {
-    let active = true
-    getMyPengajuan()
-      .then((res) => {
-        if (!active) return
-        setNormalizedSubmission(normalizeMyPengajuan(res))
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [])
+  const submissionRaw = pengajuan?.raw ?? null
+  const subStatus = String(pengajuan?.status || '').toLowerCase()
 
-  const submissionRaw = normalizedSubmission?.raw ?? null
-  const subStatus = String(normalizedSubmission?.status || '').toLowerCase()
-
-  const suspension = getSuspensionInfo(user, normalizedSubmission)
-  const isSuspended = Boolean(
-    suspension.isSuspended || ['suspended', 'skorsing', 'ditangguhkan'].includes(subStatus)
-  )
+  const suspension = getSuspensionInfo(user, pengajuan)
+  const isSuspended = Boolean(suspension.isSuspended)
   const endDateFormatted =
     suspension.endDateFormatted ||
     (suspension.endDate ? formatDate(suspension.endDate) : null)
 
   const isPostSuspensionReady = Boolean(
     !isSuspended &&
-      (submissionRaw?.is_post_suspension === true ||
+      (canMengajukan ||
+        pengajuan?.bisaMengajukan === true ||
+        suspension.canReapply ||
+        submissionRaw?.is_post_suspension === true ||
         submissionRaw?.ex_suspended === true ||
         subStatus === 'ready_resubmit')
   )
 
   const existingFilesByDocId = {}
-  if (Array.isArray(normalizedSubmission?.fieldValues)) {
-    normalizedSubmission.fieldValues.forEach((fv) => {
+  if (Array.isArray(pengajuan?.fieldValues)) {
+    pengajuan.fieldValues.forEach((fv) => {
       if (fv.fieldId !== undefined && fv.fieldId !== null && (isFileType(fv.type) || fv.fileName)) {
         if (fv.fileName || fv.value) {
           existingFilesByDocId[fv.fieldId] = {
@@ -795,7 +793,16 @@ export default function FormPengajuanPage() {
   const hasFileErrors = Object.values(fileErrors).some(Boolean)
   const isClosed = formClosed && !loading
   const isFormDisabled = isClosed || isSuspended
-  const effectiveIntegrityChecked = isSuspended || isPostSuspensionReady ? true : integrityChecked
+  const effectiveIntegrityChecked = isSuspended ? true : integrityChecked
+
+  const handleReapplySubmit = async () => {
+    if (!effectiveIntegrityChecked) {
+      setIntegrityWarning(true)
+      return
+    }
+    setIntegrityWarning(false)
+    await submit()
+  }
 
   return (
     <div className="min-h-screen bg-[#EEF3F8] text-[#111827]">
@@ -847,8 +854,8 @@ export default function FormPengajuanPage() {
                     Masa skorsing selesai • Siap diajukan kembali
                   </h4>
                   <p className="mt-0.5 text-xs text-slate-600">
-                    Data dan dokumen lama tetap terisi. Periksa kembali kelengkapannya, lalu ajukan
-                    ulang.
+                    Data dan dokumen lama tetap terisi. Centang Pakta Integritas lalu klik Ajukan
+                    Ulang Yudisium.
                   </p>
                 </div>
               </div>
@@ -1208,14 +1215,19 @@ export default function FormPengajuanPage() {
               className={`mt-4 flex gap-3 rounded-2xl border p-4 transition sm:p-5 ${
                 isFormDisabled
                   ? 'cursor-not-allowed border-slate-100 bg-[#f8fafc]'
-                  : 'cursor-pointer border-[#dbe1ef] bg-[#f0f3fc]'
+                  : integrityWarning && !effectiveIntegrityChecked
+                    ? 'cursor-pointer border-red-300 bg-[#fffafa]'
+                    : 'cursor-pointer border-[#dbe1ef] bg-[#f0f3fc]'
               }`}
             >
               <input
                 type="checkbox"
                 checked={effectiveIntegrityChecked}
                 disabled={isFormDisabled}
-                onChange={(e) => setIntegrityChecked(e.target.checked)}
+                onChange={(e) => {
+                  setIntegrityChecked(e.target.checked)
+                  if (e.target.checked) setIntegrityWarning(false)
+                }}
                 className="mt-1 h-4 w-4 rounded-md accent-[#1f3d6d] disabled:opacity-60"
               />
               <span
@@ -1240,6 +1252,13 @@ export default function FormPengajuanPage() {
                 tanpa persetujuan Akademik.
               </span>
             </label>
+
+            {integrityWarning && !effectiveIntegrityChecked && !isFormDisabled && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-red-600">
+                <AlertTriangle size={14} className="shrink-0" />
+                Centang persetujuan Pakta Integritas terlebih dahulu sebelum mengajukan ulang.
+              </p>
+            )}
           </section>
 
           {submitError && !isSuspended && (
@@ -1279,16 +1298,18 @@ export default function FormPengajuanPage() {
                   </div>
                   <div className="text-xs text-slate-600 sm:text-sm">
                     <p>Data dan dokumen lama tetap tersimpan.</p>
-                    <p className="text-slate-500">Tidak perlu mengisi atau mengunggah ulang.</p>
+                    <p className="text-slate-500">
+                      Centang Pakta Integritas untuk mengajukan ulang.
+                    </p>
                   </div>
                 </div>
 
                 <button
                   type="button"
-                  disabled={submitting || hasFileErrors}
-                  onClick={submit}
+                  disabled={submitting || hasFileErrors || !effectiveIntegrityChecked}
+                  onClick={handleReapplySubmit}
                   className={`shadow-sm flex h-12 w-full min-w-[240px] items-center justify-center gap-2.5 rounded-xl px-7 text-sm font-semibold text-white transition sm:w-auto ${
-                    submitting || hasFileErrors
+                    submitting || hasFileErrors || !effectiveIntegrityChecked
                       ? 'cursor-not-allowed bg-[#8592a3]'
                       : 'cursor-pointer bg-[#03447E] hover:bg-[#063B69]'
                   }`}

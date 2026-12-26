@@ -168,14 +168,23 @@ export const getBeritaAcaraTemplate = async (prodiId) =>
     )
   )
 
-export const updateBeritaAcaraTemplate = (prodiId, template) =>
-  apiRequest(
+export const updateBeritaAcaraTemplate = (prodiId, templateOrPayload, fileName = undefined) => {
+  const body =
+    templateOrPayload && typeof templateOrPayload === 'object'
+      ? templateOrPayload
+      : {
+          template: templateOrPayload,
+          ...(fileName !== undefined ? { file_name: fileName } : {}),
+        }
+
+  return apiRequest(
     `/admin/program-studi/${assertValidId(prodiId, 'ID program studi')}/berita-acara-template`,
     {
       method: 'PUT',
-      body: { template },
+      body,
     }
   )
+}
 
 /* =========================================================
    ADMIN (Staf Akademik) — Pengajuan  (folder 4)
@@ -203,7 +212,7 @@ export const uploadDokumenStaf = async (file) => {
     throw new Error('Berkas tidak valid atau kosong. Silakan pilih ulang berkas.')
   }
 
-  const MAX_SIZE_BYTES = 5 * 1024 * 1024 // 5 MB
+  const MAX_SIZE_BYTES = 5 * 1024 * 1024 
   if (file.size > MAX_SIZE_BYTES) {
     throw new Error(`Ukuran file "${file.name}" melebihi batas maksimal 5 MB.`)
   }
@@ -262,6 +271,11 @@ export const getRiwayatRingkasan = async (params = {}) =>
 /* =========================================================
    ADMIN (Staf Akademik) — Berita Acara (KONTRAK BERSAMA)
 ========================================================= */
+export const listBeritaAcaraStaf = async (params = {}) =>
+  unwrapList(
+    await apiRequest('/staf-akademik/berita-acara', { params: { limit: 200, ...params } })
+  )
+
 export const createBeritaAcaraDraft = async (body = {}) =>
   unwrap(await apiRequest('/staf-akademik/berita-acara', { method: 'POST', body }))
 
@@ -290,6 +304,17 @@ export const ajukanBeritaAcara = async (id, body = {}) => {
     )
   )
 }
+
+export const skorsingBeritaAcara = async (id, body = {}) =>
+  unwrap(
+    await apiRequest(
+      `/staf-akademik/berita-acara/${assertValidId(id, 'ID Berita Acara')}/skorsing`,
+      {
+        method: 'POST',
+        body,
+      }
+    )
+  )
 
 export const updateBeritaAcaraMeta = (id, body) =>
   apiRequest(`/staf-akademik/berita-acara/${assertValidId(id, 'ID Berita Acara')}`, {
