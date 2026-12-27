@@ -65,7 +65,7 @@ export default function Sidebar({
       path: `${base}/berita-acara`,
       requiresMultiRole: true,
     },
-    { label: 'Panduan & Dokumen', icon: BookOpen, path: `${base}/panduan`, requiresMultiRole: true },
+    { label: 'Panduan & Dokumen', icon: BookOpen, path: `${base}/panduan`, requiresMultiRole: false },
   ]
 
   const baseMenus = isStafOrSuperContext ? buildMenus('/admin') : buildMenus('')

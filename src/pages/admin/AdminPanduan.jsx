@@ -12,11 +12,14 @@ import {
   Printer,
   Maximize,
   Menu,
+  Upload,
 } from 'lucide-react'
 
-import { getUser, clearUser, logout } from '../../services/auth'
+import { getUser, clearUser, logout, isSuperAdmin } from '../../services/auth'
 
+import usePanduanPdf from '../../hooks/usePanduanPdf'
 import Sidebar from '../../components/Sidebar'
+import KelolaPanduanModal from '../../components/KelolaPanduanModal'
 import persyaratanImage from '../../assets/persyaratan-yudisium.png'
 
 // =========================================================
@@ -287,6 +290,9 @@ function ViewerToolbar({
 
 function DocumentViewer() {
   const viewerRef = useRef(null)
+  const [kelolaOpen, setKelolaOpen] = useState(false)
+  const [versiPanduan, setVersiPanduan] = useState(0)
+  const pdfUrl = usePanduanPdf('panduan_penggunaan', versiPanduan)
 
   const [zoom, setZoom] = useState(100)
 
@@ -303,6 +309,10 @@ function DocumentViewer() {
   }
 
   const handlePrint = () => {
+    if (pdfUrl) {
+      window.open(pdfUrl, '_blank')
+      return
+    }
     const printWindow = window.open('', '_blank')
 
     if (!printWindow) return
@@ -363,14 +373,25 @@ function DocumentViewer() {
           </h2>
         </div>
 
-        <ViewerToolbar
-          zoom={zoom}
-          onZoomIn={zoomIn}
-          onZoomOut={zoomOut}
-          onReset={resetZoom}
-          onPrint={handlePrint}
-          onFullscreen={handleFullscreen}
-        />
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setKelolaOpen(true)}
+            className="flex h-10 items-center gap-2 rounded-xl bg-[#0A477F] px-4 text-[13px] font-semibold text-white transition hover:bg-[#083866]"
+          >
+            <Upload size={16} />
+            Kelola Dokumen
+          </button>
+
+          <ViewerToolbar
+            zoom={zoom}
+            onZoomIn={zoomIn}
+            onZoomOut={zoomOut}
+            onReset={resetZoom}
+            onPrint={handlePrint}
+            onFullscreen={handleFullscreen}
+          />
+        </div>
       </div>
 
       {/* DOCUMENT */}
@@ -383,15 +404,31 @@ function DocumentViewer() {
               minWidth: zoom < 100 ? `${zoom}%` : '100%',
             }}
           >
-            <img
-              src={persyaratanImage}
-              alt="Persyaratan Pengajuan Yudisium DTEDI"
-              className="block h-auto w-full select-none"
-              draggable={false}
-            />
+            {pdfUrl ? (
+              <iframe
+                src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                title="Petunjuk Penggunaan SIYUDIS"
+                className="block h-[75vh] w-full border-0"
+              />
+            ) : (
+              <img
+                src={persyaratanImage}
+                alt="Persyaratan Pengajuan Yudisium DTEDI"
+                className="block h-auto w-full select-none"
+                draggable={false}
+              />
+            )}
           </div>
         </div>
       </div>
+
+      {kelolaOpen && (
+        <KelolaPanduanModal
+          superAdmin={isSuperAdmin(getUser())}
+          onClose={() => setKelolaOpen(false)}
+          onUploaded={() => setVersiPanduan((versi) => versi + 1)}
+        />
+      )}
     </section>
   )
 }

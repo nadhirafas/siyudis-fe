@@ -17,25 +17,30 @@ import {
 } from 'lucide-react'
 
 import { clearUser, logout } from '../../services/auth'
+import { errorMessage } from '../../services/api'
+import { unduhPanduan } from '../../services/panduan'
 import useCurrentUser from '../../hooks/useCurrentUser'
+import usePanduanPdf from '../../hooks/usePanduanPdf'
 import ugmLogo from '../../assets/ugm-logo.png'
 import persyaratanImage from '../../assets/persyaratan-yudisium.png'
 
-// TODO: endpoint belum ada — daftar template dokumen dan gambar persyaratan yudisium belum tersedia di API
-// (Postman tidak punya endpoint panduan/template). Konten di bawah tetap berupa aset statis frontend.
+// File diambil dari GET /panduan sesuai kategori; gambar persyaratan statis hanya cadangan.
 const templates = [
   {
     id: 1,
+    kategori: 'template_form_pengajuan',
     title: 'Form Pengajuan Yudisium',
     description: 'Dokumen induk pendaftaran yudisium yang memuat profil mahasiswa, riwayat...',
   },
   {
     id: 2,
+    kategori: 'template_pembatalan_mk_pilihan',
     title: 'Form Permohonan Pembatalan Mata Kuliah Pilihan',
     description: 'Digunakan bagi mahasiswa yang ingin menggugurkan mata kuliah pilihan...',
   },
   {
     id: 3,
+    kategori: 'template_checklist_judul_ta',
     title: 'Form Checklist Judul Tugas Akhir',
     description: 'Verifikasi format penulisan judul Tugas Akhir bahasa Indonesia dan bahasa...',
   },
@@ -275,6 +280,7 @@ export default function PanduanDokumenPage() {
   // Data akun terbaru dari GET /me (token session, via useCurrentUser)
   const user = useCurrentUser()
   const viewerRef = useRef(null)
+  const pdfUrl = usePanduanPdf('panduan_pengajuan')
 
   const zoomOut = () => setZoom((z) => Math.max(50, z - 10))
   const zoomIn = () => setZoom((z) => Math.min(200, z + 10))
@@ -285,7 +291,19 @@ export default function PanduanDokumenPage() {
     }
   }
 
+  const handleUnduh = async (kategori) => {
+    try {
+      if (!(await unduhPanduan(kategori))) alert('Dokumen belum tersedia.')
+    } catch (err) {
+      alert(errorMessage(err, 'Gagal mengunduh dokumen.'))
+    }
+  }
+
   const handlePrint = () => {
+    if (pdfUrl) {
+      window.open(pdfUrl, '_blank')
+      return
+    }
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
     printWindow.document.write(`
@@ -354,12 +372,21 @@ export default function PanduanDokumenPage() {
             </div>
 
             <div ref={viewerRef} className="overflow-auto bg-[#eef1f6] p-4 sm:p-6 min-h-[350px]">
-              <img
-                src={persyaratanImage}
-                alt="Persyaratan Pengajuan Yudisium DTEDI"
-                style={{ width: `${zoom}%` }}
-                className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
-              />
+              {pdfUrl ? (
+                <iframe
+                  src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                  title="Persyaratan Pengajuan Yudisium DTEDI"
+                  style={{ width: `${zoom}%` }}
+                  className="mx-auto block h-[75vh] max-w-none rounded-lg border-0 bg-white shadow-sm"
+                />
+              ) : (
+                <img
+                  src={persyaratanImage}
+                  alt="Persyaratan Pengajuan Yudisium DTEDI"
+                  style={{ width: `${zoom}%` }}
+                  className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
+                />
+              )}
             </div>
           </section>
 
@@ -386,7 +413,7 @@ export default function PanduanDokumenPage() {
 
                     <button
                       type="button"
-                      onClick={() => alert('Dokumen belum tersedia.')}
+                      onClick={() => handleUnduh(tpl.kategori)}
                       className="mt-6 flex h-11 items-center justify-center gap-2 w-full sm:w-auto self-end rounded-xl border border-gray-200 bg-white px-5 text-xs sm:text-sm font-semibold text-gray-800 shadow-xs transition hover:bg-gray-50"
                     >
                       <Download size={16} />

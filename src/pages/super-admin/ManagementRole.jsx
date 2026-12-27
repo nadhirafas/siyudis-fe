@@ -31,6 +31,7 @@ import {
   listProgramStudi,
   createUser,
   updateUser,
+  updateUserStatus,
   listRiwayat,
 } from '../../services/adminApi'
 
@@ -180,7 +181,19 @@ const TAB_TO_KEY = {
 }
 
 const PAGE_SIZE = 15
-const EMPTY_FORM = { nama: '', email: '', role_id: '', role_ids: [], program_studi_id: '' }
+const EMPTY_FORM = { nama: '', email: '', nip: '', role_id: '', role_ids: [], program_studi_id: '' }
+
+// NIP dicetak di Berita Acara, jadi wajib untuk pejabat yang mengesahkan
+const NIP_REQUIRED_ROLES = new Set(['kaprodi', 'manit', 'kadep'])
+const isValidNip = (value) => /^\d{18}$/.test(value)
+const cleanNip = (value) => String(value ?? '').replace(/\D/g, '').slice(0, 18)
+
+function nipError(nip, roleKeys) {
+  if (!nip) {
+    return roleKeys.some((k) => NIP_REQUIRED_ROLES.has(k)) ? 'NIP wajib diisi untuk Kaprodi, Manit, dan Kadep.' : ''
+  }
+  return isValidNip(nip) ? '' : 'NIP harus terdiri dari 18 angka.'
+}
 
 function getRoleKeysForUser(user, allRoles = []) {
   const keys = new Set()
@@ -604,6 +617,7 @@ export default function ManajemenRole() {
     setEditForm({
       nama: user.nama,
       email: user.email,
+      nip: isValidNip(user.nim) ? user.nim : '',
       role_id: initialIds[0] || '',
       role_ids: initialIds,
       program_studi_id: user.prodiId ?? '',
@@ -676,6 +690,7 @@ export default function ManajemenRole() {
   }, [editForm.role_ids, editForm.role_id, roles])
 
   const hasSuperAdminSelected = selectedRoleKeys.includes('super_admin')
+  const showEditNip = selectedRoleKeys.length > 0 && !selectedRoleKeys.includes('mahasiswa')
   const hasInvalidMultiRole =
     selectedRoleKeys.length > 1 && selectedRoleKeys.some((k) => !MULTI_ROLE_ALLOWED.has(k))
 
@@ -704,6 +719,12 @@ export default function ManajemenRole() {
       return
     }
 
+    const editNipError = showEditNip ? nipError(editForm.nip, selectedRoleKeys) : ''
+    if (editNipError) {
+      setRoleSelectionError(editNipError)
+      return
+    }
+
     const initialKeys = getRoleKeysForUser(selectedUserModal, roles)
     const wasSuperAdmin = initialKeys.includes('super_admin')
     const superAdminCount = users.filter((u) => getRoleKeysForUser(u, roles).includes('super_admin')).length
@@ -721,7 +742,8 @@ export default function ManajemenRole() {
       await updateUser(selectedUserModal.id, {
         nama: editForm.nama.trim(),
         role_ids: finalIds,
-        program_studi_id: editForm.program_studi_id ? Number(editForm.program_studi_id) : null
+        program_studi_id: editForm.program_studi_id ? Number(editForm.program_studi_id) : null,
+        ...(showEditNip && editForm.nip ? { nomor_induk: editForm.nip } : {})
       })
 
       if (String(selectedUserModal.id) === String(currentUser?.id)) {
@@ -745,10 +767,22 @@ export default function ManajemenRole() {
     }
   }
 
-  // TODO: endpoint belum ada — API pengguna (PUT /admin/users/{id}) hanya menerima nama, role_ids, program_studi_id.
-  const handleToggleActive = () => {
-    setConfirmDeactivate(false)
-    flash('error', 'Nonaktifkan/aktifkan akun belum didukung oleh API backend. Status akun tidak diubah.')
+  const handleToggleActive = async () => {
+    const nextActive = !editForm.is_active
+    setSaving(true)
+    try {
+      await updateUserStatus(selectedUserModal.id, nextActive)
+      setSelectedUserModal(null)
+      setRoleSelectionError('')
+      setMultiRoleNoticeVisible(false)
+      flash('success', `Akun ${selectedUserModal.nama} berhasil ${nextActive ? 'diaktifkan kembali' : 'dinonaktifkan'}.`)
+      await loadAll()
+    } catch (err) {
+      setRoleSelectionError(errorMessage(err, 'Gagal mengubah status akun'))
+    } finally {
+      setConfirmDeactivate(false)
+      setSaving(false)
+    }
   }
 
   const assignableRoles = sortedRoles.filter((r) => roleKey(r.name ?? r.nama ?? r.nama_role ?? '') !== 'mahasiswa')
@@ -757,13 +791,21 @@ export default function ManajemenRole() {
     if (!createUserForm.nama.trim() || !createUserForm.email.trim() || !createUserForm.role_id) {
       return flash('error', 'Nama, email, dan role wajib diisi.')
     }
+    const createRole = roles.find((r) => String(r.id) === String(createUserForm.role_id))
+    const createNipError = nipError(createUserForm.nip, [
+      roleKey(createRole?.name ?? createRole?.nama ?? createRole?.nama_role ?? '')
+    ])
+    if (createNipError) {
+      return flash('error', createNipError)
+    }
     setSaving(true)
     try {
       await createUser({
         nama: createUserForm.nama.trim(),
         email: createUserForm.email.trim(),
         role_ids: [Number(createUserForm.role_id)],
-        program_studi_id: createUserForm.program_studi_id ? Number(createUserForm.program_studi_id) : null
+        program_studi_id: createUserForm.program_studi_id ? Number(createUserForm.program_studi_id) : null,
+        ...(createUserForm.nip ? { nomor_induk: createUserForm.nip } : {})
       })
       setIsCreateUserOpen(false)
       setCreateUserForm(EMPTY_FORM)
@@ -1217,6 +1259,20 @@ export default function ManajemenRole() {
               )}
             </div>
 
+            {showEditNip && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">NIP</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={editForm.nip}
+                  onChange={(e) => setEditForm({ ...editForm, nip: cleanNip(e.target.value) })}
+                  placeholder="18 angka, wajib untuk Kaprodi, Manit, dan Kadep"
+                  className={inputCls}
+                />
+              </div>
+            )}
+
             {hasSuperAdminSelected && (
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-amber-900">
                 <AlertCircle size={16} className="shrink-0 mt-0.5 text-amber-700" />
@@ -1381,6 +1437,17 @@ export default function ManajemenRole() {
                     )
                   })}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">NIP</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={createUserForm.nip}
+                  onChange={(e) => setCreateUserForm({ ...createUserForm, nip: cleanNip(e.target.value) })}
+                  placeholder="18 angka, wajib untuk Kaprodi, Manit, dan Kadep"
+                  className={inputCls}
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Program Studi</label>

@@ -143,11 +143,7 @@ function AppRoutes() {
         />
         <Route
           path="/admin/panduan"
-          element={
-            <MultiRoleGate featureName="Panduan & Dokumen">
-              <AdminPanduan />
-            </MultiRoleGate>
-          }
+          element={<AdminPanduan />}
         />
       </Route>
 
@@ -180,11 +176,7 @@ function AppRoutes() {
         />
         <Route
           path="/super-admin/panduan"
-          element={
-            <MultiRoleGate featureName="Panduan & Dokumen">
-              <AdminPanduan />
-            </MultiRoleGate>
-          }
+          element={<AdminPanduan />}
         />
         <Route path="/super-admin/management-role" element={<ManagementRole />} />
         <Route path="/super-admin/form-management" element={<FormManagement />} />

@@ -51,6 +51,9 @@ const DefaultAvatarCircle = () => (
   </div>
 )
 
+const cleanNip = (value) => String(value ?? '').replace(/\D/g, '').slice(0, 18)
+const savedNip = (user) => (/^\d{18}$/.test(user?.nomor_induk ?? '') ? user.nomor_induk : '')
+
 function resolveRolePrefix(user, pathname = '') {
   const cat = roleCategory(getRoleName(user))
   if (cat === 'kadep' || cat === 'manit' || cat === 'kaprodi') return cat
@@ -285,6 +288,7 @@ export default function ApproverProfilePage() {
   })
 
   const [nameInput, setNameInput] = useState(user.name || '')
+  const [nipInput, setNipInput] = useState(savedNip(user))
   const [photoPreview, setPhotoPreview] = useState(user.avatar || user.photo || null)
   const [photoFile, setPhotoFile] = useState(null)
   const [photoRemoved, setPhotoRemoved] = useState(false)
@@ -319,6 +323,7 @@ export default function ApproverProfilePage() {
           setUserState(profileRes.data)
           saveUser(profileRes.data)
           setNameInput(profileRes.data.name || '')
+          setNipInput(savedNip(profileRes.data))
           setPhotoPreview(profileRes.data.avatar || null)
         }
       } catch {
@@ -445,6 +450,15 @@ export default function ApproverProfilePage() {
   const handleSaveProfile = async (e) => {
     e.preventDefault()
     setErrorMessage(null)
+
+    if (nipInput.length !== 18) {
+      setErrorMessage({
+        title: 'NIP Tidak Valid',
+        desc: 'NIP harus terdiri dari 18 angka.'
+      })
+      return
+    }
+
     setSavingProfile(true)
 
     try {
@@ -452,10 +466,11 @@ export default function ApproverProfilePage() {
       if (photoFile) {
         const formData = new FormData()
         formData.append('name', nameInput)
+        formData.append('nomor_induk', nipInput)
         formData.append('avatar', photoFile)
         res = await updateMyProfile(formData)
       } else {
-        const payload = { name: nameInput }
+        const payload = { name: nameInput, nomor_induk: nipInput }
         if (photoRemoved) payload.avatar = null
         res = await updateMyProfile(payload)
       }
@@ -463,6 +478,7 @@ export default function ApproverProfilePage() {
       const updatedUser = res?.data || {
         ...user,
         name: nameInput,
+        nomor_induk: nipInput,
         avatar: photoRemoved ? null : photoPreview
       }
 
@@ -619,6 +635,25 @@ export default function ApproverProfilePage() {
               </div>
 
               <div className="space-y-1.5">
+                <label className="block text-xs sm:text-sm font-semibold text-gray-900">NIP</label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                    <Contact2 size={18} />
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={nipInput}
+                    onChange={(e) => setNipInput(cleanNip(e.target.value))}
+                    placeholder="18 angka"
+                    required
+                    className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-xs sm:text-sm font-normal text-gray-900 focus:border-[#142F57] focus:outline-none focus:ring-1 focus:ring-[#142F57]"
+                  />
+                </div>
+                <p className="text-[11px] text-[#475569] font-normal">Dicetak di bawah tanda tangan pada Berita Acara.</p>
+              </div>
+
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-gray-900">
                     Email Institusi SSO UGM <Lock size={14} className="text-slate-400" />
@@ -648,6 +683,7 @@ export default function ApproverProfilePage() {
                   disabled={savingProfile}
                   onClick={() => {
                     setNameInput(user?.name || '')
+                    setNipInput(savedNip(user))
                     setPhotoPreview(user?.avatar || null)
                     setPhotoFile(null)
                     setPhotoRemoved(false)

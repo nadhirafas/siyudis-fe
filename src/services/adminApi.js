@@ -98,6 +98,12 @@ export const createUser = (body) =>
 export const updateUser = (id, body) =>
   apiRequest(`/admin/users/${assertValidId(id, 'ID user')}`, { method: 'PUT', body })
 
+export const updateUserStatus = (id, isActive) =>
+  apiRequest(`/admin/users/${assertValidId(id, 'ID user')}/status`, {
+    method: 'PATCH',
+    body: { is_active: isActive },
+  })
+
 export const deleteUser = (id) =>
   apiRequest(`/admin/users/${assertValidId(id, 'ID user')}`, { method: 'DELETE' })
 

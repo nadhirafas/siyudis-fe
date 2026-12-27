@@ -18,6 +18,7 @@ import {
 
 import { getUser, saveUser, logout } from '../../services/auth'
 import { getMyProfile } from '../../services/approverService'
+import usePanduanPdf from '../../hooks/usePanduanPdf'
 import ugmLogo from '../../assets/ugm-logo.png'
 import persyaratanImage from '../../assets/persyaratan-yudisium.png'
 
@@ -272,6 +273,7 @@ export default function ApproverPanduanPage() {
   const [user, setUser] = useState(() => getUser())
   const [zoom, setZoom] = useState(100)
   const viewerRef = useRef(null)
+  const pdfUrl = usePanduanPdf('panduan_penggunaan')
 
   const rolePrefix = resolveRolePrefix(location.pathname, user)
 
@@ -296,6 +298,10 @@ export default function ApproverPanduanPage() {
   }
 
   const handlePrint = () => {
+    if (pdfUrl) {
+      window.open(pdfUrl, '_blank')
+      return
+    }
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
     printWindow.document.write(`
@@ -372,12 +378,21 @@ export default function ApproverPanduanPage() {
             </div>
 
             <div ref={viewerRef} className="overflow-auto bg-[#eef1f6] p-4 sm:p-6 min-h-[600px]">
-              <img
-                src={persyaratanImage}
-                alt="Petunjuk Penggunaan SIYUDIS DTEDI"
-                style={{ width: `${zoom}%` }}
-                className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
-              />
+              {pdfUrl ? (
+                <iframe
+                  src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                  title="Petunjuk Penggunaan SIYUDIS"
+                  style={{ width: `${zoom}%` }}
+                  className="mx-auto block h-[75vh] max-w-none rounded-lg border-0 bg-white shadow-sm"
+                />
+              ) : (
+                <img
+                  src={persyaratanImage}
+                  alt="Petunjuk Penggunaan SIYUDIS DTEDI"
+                  style={{ width: `${zoom}%` }}
+                  className="mx-auto max-w-none rounded-lg bg-white shadow-sm transition-[width]"
+                />
+              )}
             </div>
           </section>
         </div>

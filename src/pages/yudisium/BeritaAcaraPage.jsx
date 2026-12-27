@@ -973,7 +973,7 @@ export default function BeritaAcaraPage() {
       } else {
         const a = document.createElement('a')
         a.href = url
-        a.download = `Berita_Acara_Yudisium_${beritaAcaraId}.pdf`
+        a.download = blob.name || `Berita_Acara_Yudisium_${beritaAcaraId}.pdf`
         document.body.appendChild(a)
         a.click()
         a.remove()

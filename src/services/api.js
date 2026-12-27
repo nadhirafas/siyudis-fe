@@ -93,6 +93,13 @@ function buildQuery(params) {
   return str ? `?${str}` : ''
 }
 
+// Nama file dari server, mis. "Berita Acara Yudisium TRIK - 30 Juni 2026.pdf"
+function getServerFileName(response) {
+  const disposition = response.headers.get('content-disposition') || ''
+  const match = disposition.match(/filename="([^"]+)"/i) || disposition.match(/filename=([^;]+)/i)
+  return match ? match[1].trim() : ''
+}
+
 async function parseBlobErrorPayload(response) {
   const fallback = `Gagal mengunduh file (${response.status})`
   try {
@@ -242,7 +249,9 @@ export async function apiRequest(path, options = {}) {
       }
     }
 
-    return blob
+    // File adalah Blob yang punya nama, jadi halaman bisa memakai blob.name saat mengunduh
+    const serverFileName = getServerFileName(response)
+    return serverFileName ? new File([blob], serverFileName, { type: blob.type }) : blob
   }
 
   let data = null

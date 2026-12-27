@@ -1,4 +1,4 @@
-import { apiRequest, ApiError } from './api'
+import { apiRequest, ApiError, errorMessage } from './api'
 
 const DEFAULT_TIMEOUT_MS = 20000
 const PDF_TIMEOUT_MS = 90000
@@ -44,16 +44,24 @@ async function request(path, options = {}) {
     }
   }
 
-  return apiRequest(path, {
-    ...rest,
-    method,
-    body: normalizedBody,
-    formData: normalizedFormData,
-    params,
-    responseType,
-    timeoutMs,
-    headers,
-  })
+  try {
+    return await apiRequest(path, {
+      ...rest,
+      method,
+      body: normalizedBody,
+      formData: normalizedFormData,
+      params,
+      responseType,
+      timeoutMs,
+      headers,
+    })
+  } catch (err) {
+    // 422: tampilkan pesan validasi per field, bukan hanya `message`
+    if (err && err.status === 422) {
+      err.message = errorMessage(err, err.message)
+    }
+    throw err
+  }
 }
 
 // =========================================================
@@ -133,6 +141,24 @@ export function getBeritaAcaraList(role, params = {}) {
   if (params.periode) queryParams.periode = params.periode
 
   return request(`/${validRole}/berita-acara`, { params: queryParams })
+}
+
+// Status BA per prodi untuk periode aktif (atau ?yudisium_event_id=)
+export function getBeritaAcaraStatusProdi(role, params = {}) {
+  const validRole = assertRole(role)
+  return request(`/${validRole}/berita-acara/status-prodi`, {
+    params: params.yudisiumEventId ? { yudisium_event_id: params.yudisiumEventId } : undefined,
+  })
+}
+
+// Daftar mahasiswa dalam satu BA: nama, nomor_induk, predikat (bisa dicari dengan q)
+export function getBeritaAcaraMahasiswa(role, id, params = {}) {
+  const validRole = assertRole(role)
+  const validId = assertId(id, 'ID Berita Acara')
+  const queryParams = { limit: params.limit ?? 500 }
+  if (params.q) queryParams.q = params.q
+  if (params.page) queryParams.page = params.page
+  return request(`/${validRole}/berita-acara/${validId}/mahasiswa`, { params: queryParams })
 }
 
 export function getBeritaAcaraDetail(role, id) {
@@ -225,18 +251,34 @@ export function formatDateIndo(dateString) {
   })
 }
 
+// Tanggal persetujuan suatu role. Backend menyimpannya di `approvals`
+// (role, status, acted_at, cycle); kolom lama approved_{role}_at sudah dihapus.
+export function getApprovalAt(item, role) {
+  const list = Array.isArray(item?.approvals) ? item.approvals : []
+  const cycle = item?.current_cycle
+  const hit = list
+    .filter(
+      (a) =>
+        a?.role === role &&
+        a?.status === 'approved' &&
+        (cycle == null || a?.cycle == null || Number(a.cycle) === Number(cycle))
+    )
+    .sort((a, b) => new Date(b.acted_at || 0) - new Date(a.acted_at || 0))[0]
+  return hit?.acted_at || item?.[`approved_${role}_at`] || null
+}
+
 export function isPendingForRole(item, role) {
   const st = String(item?.status || '').toLowerCase()
   if (role === 'kaprodi') {
-    return (st === 'diajukan' || st === 'submitted') && !item?.approved_kaprodi_at
+    return (st === 'diajukan' || st === 'submitted') && !getApprovalAt(item, 'kaprodi')
   }
   if (role === 'manit') {
-    return st === 'approved_kaprodi' && !item?.approved_manit_at
+    return st === 'approved_kaprodi' && !getApprovalAt(item, 'manit')
   }
   if (role === 'kadep') {
     return (
-      (st === 'approved_manit' && !item?.approved_kadep_at) ||
-      (st === 'approved_kaprodi' && Boolean(item?.approved_manit_at) && !item?.approved_kadep_at)
+      (st === 'approved_manit' && !getApprovalAt(item, 'kadep')) ||
+      (st === 'approved_kaprodi' && Boolean(getApprovalAt(item, 'manit')) && !getApprovalAt(item, 'kadep'))
     )
   }
   return false

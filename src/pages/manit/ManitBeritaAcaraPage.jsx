@@ -36,7 +36,10 @@ import {
   approveBeritaAcara,
   rejectBeritaAcara,
   previewBeritaAcaraHtml,
-  exportBeritaAcaraPdf
+  exportBeritaAcaraPdf,
+  getBeritaAcaraMahasiswa,
+  getBeritaAcaraStatusProdi,
+  getApprovalAt,
 } from '../../services/approverService'
 import ugmLogo from '../../assets/ugm-logo.png'
 
@@ -103,12 +106,16 @@ function formatDateIndo(dateString) {
 function mapPengajuanStudents(pengajuanList = []) {
   return pengajuanList.map((p, idx) => {
     const nama =
+      p.nama ||
+      p.user?.nama ||
       p.user?.name ||
       p.mahasiswa?.name ||
       p.nama ||
       p.nama_mahasiswa ||
       `Mahasiswa ${idx + 1}`
     const nim =
+      p.nomor_induk ||
+      p.user?.nomor_induk ||
       p.user?.nim ||
       p.mahasiswa?.nim ||
       p.nim ||
@@ -122,7 +129,7 @@ function mapPengajuanStudents(pengajuanList = []) {
       '-'
 
     return {
-      id: p.id || idx + 1,
+      id: p.pengajuan_id || p.id || idx + 1,
       initials: getInitials(nama),
       name: nama,
       nim,
@@ -415,9 +422,10 @@ export default function ManitBeritaAcaraPage() {
 
     setLoadingDetail(true)
     try {
-      const [detailRes, previewRes] = await Promise.all([
+      const [detailRes, previewRes, mahasiswaRes] = await Promise.all([
         getBeritaAcaraDetail('manit', baId),
         previewBeritaAcaraHtml(baId).catch(() => null),
+        getBeritaAcaraMahasiswa('manit', baId).catch(() => null),
       ])
 
       const detail = detailRes?.data
@@ -430,7 +438,11 @@ export default function ManitBeritaAcaraPage() {
             detail.yudisium_event?.nama_event ||
             'Periode Aktif',
           docNumber: detail.nomor_surat || detail.nomor_dokumen || detail.nomor_ba || `BA-${detail.id}`,
-          students: mapPengajuanStudents(detail.pengajuan || []),
+          // Detail selalu membawa `approvals`, jadi tanggal Kaprodi pasti ada di sini
+          kaprodiApprovedDate: formatDateIndo(getApprovalAt(detail, 'kaprodi')),
+          students: mapPengajuanStudents(
+            Array.isArray(mahasiswaRes?.data) ? mahasiswaRes.data : detail.pengajuan || []
+          ),
         })
       }
 
@@ -447,12 +459,13 @@ export default function ManitBeritaAcaraPage() {
     setErrorBanner(null)
 
     try {
-      const [profileRes, prodiRes, pendingManitRes, approvedManitRes, completedRes] = await Promise.all([
+      const [profileRes, prodiRes, pendingManitRes, approvedManitRes, completedRes, statusProdiRes] = await Promise.all([
         getMyProfile().catch(() => null),
         getProgramStudiList().catch(() => null),
         getBeritaAcaraList('manit', { status: 'approved_kaprodi', limit: 100 }),
         getBeritaAcaraList('manit', { status: 'approved_manit', limit: 100 }).catch(() => null),
         getBeritaAcaraList('manit', { status: 'completed', limit: 100 }).catch(() => null),
+        getBeritaAcaraStatusProdi('manit').catch(() => null),
       ])
 
       if (profileRes?.data) {
@@ -482,7 +495,7 @@ export default function ManitBeritaAcaraPage() {
 
         // Pending di Manit = status approved_kaprodi dan belum ada approved_manit_at
         const pendingItem = prodiItems.find(
-          (item) => item.status === 'approved_kaprodi' && !item.approved_manit_at
+          (item) => item.status === 'approved_kaprodi' && !getApprovalAt(item, 'manit')
         )
 
         // History di Manit = status approved_manit, completed, atau sudah memiliki approved_manit_at
@@ -491,12 +504,12 @@ export default function ManitBeritaAcaraPage() {
             (item) =>
               item.status === 'approved_manit' ||
               item.status === 'completed' ||
-              Boolean(item.approved_manit_at)
+              Boolean(getApprovalAt(item, 'manit'))
           )
           .sort(
             (a, b) =>
-              new Date(b.approved_manit_at || b.updated_at || 0) -
-              new Date(a.approved_manit_at || a.updated_at || 0)
+              new Date(getApprovalAt(b, 'manit') || b.updated_at || 0) -
+              new Date(getApprovalAt(a, 'manit') || a.updated_at || 0)
           )
           .map((item) => ({
             id: item.id,
@@ -506,7 +519,7 @@ export default function ManitBeritaAcaraPage() {
               item.yudisium_event?.periode ||
               item.yudisium_event?.nama_event ||
               'Periode Yudisium',
-            approvedDate: formatDateIndo(item.approved_manit_at || item.updated_at),
+            approvedDate: formatDateIndo(getApprovalAt(item, 'manit') || item.updated_at),
             docNumber: item.nomor_surat || item.nomor_dokumen || item.nomor_ba || `BA-${item.id}`,
             pengajuanCount: item.pengajuan_count ?? item.pengajuan?.length ?? 0,
           }))
@@ -515,7 +528,7 @@ export default function ManitBeritaAcaraPage() {
 
         if (pendingItem) {
           nextMap[code].status = 'pending'
-          nextMap[code].kaprodiApprovedDate = formatDateIndo(pendingItem.approved_kaprodi_at)
+          nextMap[code].kaprodiApprovedDate = formatDateIndo(getApprovalAt(pendingItem, 'kaprodi'))
           nextMap[code].activeDraftMeta = pendingItem
         } else if (approvedHistory.length > 0) {
           nextMap[code].status = 'approved'
@@ -523,6 +536,24 @@ export default function ManitBeritaAcaraPage() {
           nextMap[code].activeDraftMeta = null
         } else {
           nextMap[code].status = 'unsubmitted'
+        }
+      })
+
+      // Lengkapi dengan status-prodi dari backend (periode aktif):
+      // BA yang menunggu tahap ini tetap tampil walau tidak ada di daftar di atas.
+      const statusProdiList = Array.isArray(statusProdiRes?.data) ? statusProdiRes.data : []
+      statusProdiList.forEach((row) => {
+        const code = resolveProdiCode({ program_studi: row.program_studi })
+        if (!nextMap[code]) return
+        if (row.menunggu_saya && nextMap[code].status !== 'pending') {
+          nextMap[code].status = 'pending'
+          nextMap[code].activeDraftMeta = {
+            id: row.berita_acara_id,
+            status: row.status,
+            program_studi: row.program_studi,
+          }
+        } else if (!row.menunggu_saya && nextMap[code].status === 'unsubmitted') {
+          nextMap[code].status = 'approved'
         }
       })
 
@@ -637,12 +668,12 @@ export default function ManitBeritaAcaraPage() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = filename
+      link.download = blob.name || filename
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
       URL.revokeObjectURL(url)
-      triggerToast(`Mengunduh ${filename}`)
+      triggerToast(`Mengunduh ${blob.name || filename}`)
     } catch (err) {
       setErrorBanner(
         err.message || 'PDF resmi baru dapat diunduh setelah disetujui oleh Kepala Departemen.'
@@ -796,7 +827,10 @@ export default function ManitBeritaAcaraPage() {
                     Menunggu Persetujuan Anda &bull; Program Studi {currentProdi.code}
                   </h4>
                   <p className="mt-0.5 text-xs text-[#944E23] leading-relaxed">
-                    Dokumen ini telah disetujui oleh Kaprodi {currentProdi.code} pada {currentProdi.kaprodiApprovedDate}. Setelah Anda setujui, dokumen ini akan diteruskan kepada{' '}
+                    Dokumen ini telah disetujui oleh Kaprodi {currentProdi.code} pada{' '}
+                    {currentProdi.kaprodiApprovedDate && currentProdi.kaprodiApprovedDate !== '-'
+                      ? currentProdi.kaprodiApprovedDate
+                      : activeDraftDetail?.kaprodiApprovedDate || '-'}. Setelah Anda setujui, dokumen ini akan diteruskan kepada{' '}
                     <span className="font-bold text-[#7C3F19]">Kepala Departemen</span> dan berpindah ke{' '}
                     <span className="font-bold text-[#7C3F19]">Histori Berita Acara.</span>
                   </p>
@@ -1023,6 +1057,7 @@ export default function ManitBeritaAcaraPage() {
                           <div className="h-[680px] w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
                             {activePreviewHtml ? (
                               <iframe
+                                sandbox=""
                                 srcDoc={activePreviewHtml}
                                 title={`Pratinjau ${activeDraftDetail.periode} ${currentProdi.code}`}
                                 className="h-full w-full border-0"
@@ -1371,6 +1406,7 @@ export default function ManitBeritaAcaraPage() {
                   </div>
                 ) : historyPreviewHtml ? (
                   <iframe
+                    sandbox=""
                     srcDoc={historyPreviewHtml}
                     title={`Pratinjau ${previewHistoryDoc.periode} ${currentProdi.code}`}
                     className="h-full w-full border-0"
