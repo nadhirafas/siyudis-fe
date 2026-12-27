@@ -337,7 +337,7 @@ export default function ApproverDashboardPage() {
         rolePrefix: 'kadep',
         title: 'Dashboard Kepala Departemen',
         welcome: 'Selamat Datang, Kadep TEDI!',
-        displayName: storedUser?.name || 'Kadep TEDI',
+        displayName: storedUser?.nama || storedUser?.name || 'Kadep TEDI',
         email: storedUser?.email || 'kadep_tedi@mail.ugm.ac.id',
         sub: 'Pusat persetujuan yudisium mahasiswa DTEDI SV UGM.',
         emptyMsg:
@@ -349,7 +349,7 @@ export default function ApproverDashboardPage() {
         rolePrefix: 'manit',
         title: 'Dashboard Manit',
         welcome: 'Selamat Datang, Manit TEDI!',
-        displayName: storedUser?.name || 'Manit TEDI',
+        displayName: storedUser?.nama || storedUser?.name || 'Manit TEDI',
         email: storedUser?.email || 'manit_tedi@mail.ugm.ac.id',
         sub: 'Pusat persetujuan yudisium mahasiswa DTEDI SV UGM.',
         emptyMsg:
@@ -360,7 +360,8 @@ export default function ApproverDashboardPage() {
       rolePrefix: 'kaprodi',
       title: 'Dashboard Kepala Program Studi',
       welcome: `Selamat Datang, Kaprodi ${currentProdi}!`,
-      displayName: storedUser?.name || `Kaprodi ${currentProdi}`,
+      // Pojok kanan atas: nama orang; jabatan hanya cadangan
+      displayName: storedUser?.nama || storedUser?.name || `Kaprodi ${currentProdi}`,
       email: storedUser?.email || `${currentProdi.toLowerCase()}_kaprodi@mail.ugm.ac.id`,
       sub: `Pusat persetujuan yudisium mahasiswa Program Studi ${currentProdi} DTEDI SV UGM.`,
       emptyMsg:

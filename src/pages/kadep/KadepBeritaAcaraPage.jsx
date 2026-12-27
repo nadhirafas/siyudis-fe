@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Home,
@@ -377,7 +377,8 @@ export default function KadepBeritaAcaraPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [storedUser, setStoredUser] = useState(() => getUser())
 
-  const userDisplayName = storedUser?.name || 'Kadep TEDI'
+  // Pojok kanan atas: nama orang; jabatan hanya cadangan
+  const userDisplayName = storedUser?.nama || storedUser?.name || 'Kadep TEDI'
   const userEmail = storedUser?.email || 'kadep_tedi@mail.ugm.ac.id'
 
   const [selectedProdiCode, setSelectedProdiCode] = useState('TRPL')
@@ -403,6 +404,13 @@ export default function KadepBeritaAcaraPage() {
   const [loadingHistoryPreview, setLoadingHistoryPreview] = useState(false)
   const [toastMessage, setToastMessage] = useState(null)
   const [errorBanner, setErrorBanner] = useState(null)
+  // Pesan ada di atas halaman: gulir ke sana supaya langsung terlihat
+  const errorBannerRef = useRef(null)
+  const toastRef = useRef(null)
+  useEffect(() => {
+    const target = errorBanner ? errorBannerRef.current : toastMessage ? toastRef.current : null
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [errorBanner, toastMessage])
 
   const currentProdi = prodiMap[selectedProdiCode] || createEmptyProdiMap().TRPL
   const historyList = currentProdi.history
@@ -684,7 +692,7 @@ export default function KadepBeritaAcaraPage() {
         <div className="mx-auto max-w-[1090px] px-4 sm:px-7 py-6 sm:py-8 space-y-6">
 
           {toastMessage && (
-            <div className="flex items-center justify-between rounded-2xl bg-emerald-50 border border-emerald-300 px-5 py-3.5 text-xs sm:text-sm font-semibold text-emerald-900 shadow-xs">
+            <div ref={toastRef} className="flex items-center justify-between rounded-2xl bg-emerald-50 border border-emerald-300 px-5 py-3.5 text-xs sm:text-sm font-semibold text-emerald-900 shadow-xs">
               <span>{toastMessage}</span>
               <button
                 type="button"
@@ -697,7 +705,7 @@ export default function KadepBeritaAcaraPage() {
           )}
 
           {errorBanner && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FDF2F2] border border-[#F5C6CB] px-5 py-3.5 text-xs sm:text-sm font-semibold text-[#7A2619] shadow-xs">
+            <div ref={errorBannerRef} className="flex items-center justify-between gap-3 rounded-2xl bg-[#FDF2F2] border border-[#F5C6CB] px-5 py-3.5 text-xs sm:text-sm font-semibold text-[#7A2619] shadow-xs">
               <div className="flex items-center gap-2.5">
                 <AlertTriangle size={18} className="shrink-0 text-[#DC2626]" />
                 <span>{errorBanner}</span>

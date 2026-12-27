@@ -62,6 +62,19 @@ function resolveRolePrefix(user, pathname = '') {
   return 'kaprodi'
 }
 
+// Jabatan, dipakai sebagai cadangan kalau nama belum ada
+function jabatanLabel(user, rolePrefix) {
+  if (rolePrefix === 'kadep') return 'Kadep TEDI'
+  if (rolePrefix === 'manit') return 'Manit TEDI'
+  const prodi = (
+    user?.program_studi?.kode_prodi ||
+    user?.program_studi?.nama_prodi ||
+    user?.prodi ||
+    'TRPL'
+  ).toUpperCase()
+  return `Kaprodi ${prodi}`
+}
+
 function Sidebar({ isOpen, onClose, user }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -193,7 +206,7 @@ function Header({ onOpenSidebar, pageTitle, user }) {
             </div>
           )}
           <span className="hidden sm:inline-block text-xs lg:text-[15px] font-bold text-gray-900 tracking-tight">
-            {user?.name || 'Approver'}
+            {user?.nama || user?.name || jabatanLabel(user, resolveRolePrefix(user, pathname))}
           </span>
         </button>
 
@@ -216,7 +229,7 @@ function Header({ onOpenSidebar, pageTitle, user }) {
               </div>
 
               <p className="mt-3 text-base sm:text-lg font-bold text-gray-900 text-center tracking-tight">
-                {user?.name}
+                {user?.nama || user?.name || jabatanLabel(user, resolveRolePrefix(user, pathname))}
               </p>
             </div>
 
@@ -287,7 +300,8 @@ export default function ApproverProfilePage() {
     avatar: null
   })
 
-  const [nameInput, setNameInput] = useState(user.name || '')
+  // Backend mengirim dan menerima `nama`; `name` hanya cadangan
+  const [nameInput, setNameInput] = useState(user.nama || user.name || '')
   const [nipInput, setNipInput] = useState(savedNip(user))
   const [photoPreview, setPhotoPreview] = useState(user.avatar || user.photo || null)
   const [photoFile, setPhotoFile] = useState(null)
@@ -299,6 +313,11 @@ export default function ApproverProfilePage() {
 
   const [errorMessage, setErrorMessage] = useState(null)
   const [successMessage, setSuccessMessage] = useState(null)
+  // Pesan sukses ada di atas halaman: gulir ke sana supaya terlihat
+  const successRef = useRef(null)
+  useEffect(() => {
+    if (successMessage) successRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [successMessage])
 
   const photoInputRef = useRef(null)
   const tteInputRef = useRef(null)
@@ -322,7 +341,7 @@ export default function ApproverProfilePage() {
         if (active && profileRes?.data) {
           setUserState(profileRes.data)
           saveUser(profileRes.data)
-          setNameInput(profileRes.data.name || '')
+          setNameInput(profileRes.data.nama || profileRes.data.name || '')
           setNipInput(savedNip(profileRes.data))
           setPhotoPreview(profileRes.data.avatar || null)
         }
@@ -465,18 +484,19 @@ export default function ApproverProfilePage() {
       let res
       if (photoFile) {
         const formData = new FormData()
-        formData.append('name', nameInput)
+        formData.append('nama', nameInput)
         formData.append('nomor_induk', nipInput)
         formData.append('avatar', photoFile)
         res = await updateMyProfile(formData)
       } else {
-        const payload = { name: nameInput, nomor_induk: nipInput }
+        const payload = { nama: nameInput, nomor_induk: nipInput }
         if (photoRemoved) payload.avatar = null
         res = await updateMyProfile(payload)
       }
 
       const updatedUser = res?.data || {
         ...user,
+        nama: nameInput,
         name: nameInput,
         nomor_induk: nipInput,
         avatar: photoRemoved ? null : photoPreview
@@ -535,7 +555,7 @@ export default function ApproverProfilePage() {
 
           {/* ALERT SUCCESS */}
           {successMessage && (
-            <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 border border-emerald-300 p-4 text-emerald-800 text-xs font-semibold shadow-2xs">
+            <div ref={successRef} className="flex items-center gap-3 rounded-2xl bg-emerald-50 border border-emerald-300 p-4 text-emerald-800 text-xs font-semibold shadow-2xs">
               <span>{successMessage}</span>
             </div>
           )}
@@ -632,6 +652,9 @@ export default function ApproverProfilePage() {
                     className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-xs sm:text-sm font-normal text-gray-900 focus:border-[#142F57] focus:outline-none focus:ring-1 focus:ring-[#142F57]"
                   />
                 </div>
+                <p className="text-[11px] text-[#475569] font-normal">
+                  Dicetak di bawah tanda tangan pada Berita Acara. Pastikan sesuai nama resmi beserta gelar.
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -682,7 +705,7 @@ export default function ApproverProfilePage() {
                   type="button"
                   disabled={savingProfile}
                   onClick={() => {
-                    setNameInput(user?.name || '')
+                    setNameInput(user?.nama || user?.name || '')
                     setNipInput(savedNip(user))
                     setPhotoPreview(user?.avatar || null)
                     setPhotoFile(null)

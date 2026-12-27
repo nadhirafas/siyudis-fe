@@ -60,6 +60,10 @@ async function request(path, options = {}) {
     if (err && err.status === 422) {
       err.message = errorMessage(err, err.message)
     }
+    // Pesan backend menyebut endpoint (POST /signature); ganti dengan bahasa pengguna
+    if (err && /belum mengupload e-signature/i.test(err.message || '')) {
+      err.message = 'Anda belum mengunggah tanda tangan elektronik. Unggah dulu di halaman Profil.'
+    }
     throw err
   }
 }

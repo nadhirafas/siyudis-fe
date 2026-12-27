@@ -122,7 +122,12 @@ function Header({ onOpenSidebar, user, rolePrefix }) {
       ? 'Kadep TEDI'
       : rolePrefix === 'manit'
       ? 'Manit TEDI'
-      : 'Kaprodi TRPL'
+      : `Kaprodi ${(
+          user?.program_studi?.kode_prodi ||
+          user?.program_studi?.nama_prodi ||
+          user?.prodi ||
+          'TRPL'
+        ).toUpperCase()}`
 
   const fallbackEmail =
     rolePrefix === 'kadep'
@@ -131,7 +136,8 @@ function Header({ onOpenSidebar, user, rolePrefix }) {
       ? 'manit_tedi@mail.ugm.ac.id'
       : 'trpl_kaprodi@mail.ugm.ac.id'
 
-  const displayName = user?.name || fallbackName
+  // Pojok kanan atas: nama orang; jabatan hanya cadangan
+  const displayName = user?.nama || user?.name || fallbackName
   const displayEmail = user?.email || fallbackEmail
   const displayPhoto = user?.avatar || user?.photo || null
 
